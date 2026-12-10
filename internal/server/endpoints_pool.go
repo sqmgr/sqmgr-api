@@ -1776,7 +1776,7 @@ func (s *Server) postPoolTokenGridIDEndpoint() http.HandlerFunc {
 				logrus.WithError(err).Warn("could not load BDL event after draw")
 			}
 
-			s.broker.Publish(pool.Token(), PoolEvent{Type: EventGridUpdated})
+			s.publishNumbersDrawn(pool.Token())
 
 			s.writeJSONResponse(w, http.StatusOK, drawResponse{
 				GridJSON:  grid.JSON(),
@@ -1839,7 +1839,7 @@ func (s *Server) postPoolTokenGridIDEndpoint() http.HandlerFunc {
 				logrus.WithError(err).Warn("could not load BDL event after draw")
 			}
 
-			s.broker.Publish(pool.Token(), PoolEvent{Type: EventGridUpdated})
+			s.publishNumbersDrawn(pool.Token())
 
 			s.writeJSONResponse(w, http.StatusOK, drawResponse{
 				GridJSON:  grid.JSON(),
@@ -2068,6 +2068,15 @@ func (s *Server) postPoolTokenGridIDSquareSquareIDAnnotationEndpoint() http.Hand
 
 		s.writeJSONResponse(w, status, a)
 	}
+}
+
+// publishNumbersDrawn notifies a pool's subscribers that a grid's numbers
+// were drawn. Drawing changes pool-level state too (the pool may now be
+// locked, and its number set config can no longer be changed), so pool
+// subscribers are told to refetch the pool as well as the grid.
+func (s *Server) publishNumbersDrawn(poolToken string) {
+	s.broker.Publish(poolToken, PoolEvent{Type: EventGridUpdated})
+	s.broker.Publish(poolToken, PoolEvent{Type: EventPoolUpdated})
 }
 
 func (s *Server) deletePoolTokenGridIDSquareSquareIDAnnotationEndpoint() http.HandlerFunc {
