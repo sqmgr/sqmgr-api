@@ -840,6 +840,11 @@ func TestDrawNumbers_LocksPoolByDefault(t *testing.T) {
 		WithArgs(int64(1)).
 		WillReturnRows(annotationsRows)
 
+	// No numbers drawn yet (AnyNumbersDrawn)
+	mock.ExpectQuery("SELECT .+ FROM grid_number_sets WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(gridNumberSetColumns()))
+
 	// Grid save (uses transaction)
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE grid_settings SET").WillReturnResult(sqlmock.NewResult(0, 1))
@@ -924,6 +929,11 @@ func TestDrawNumbers_DoesNotLockPoolWhenLockPoolFalse(t *testing.T) {
 		WithArgs(int64(1)).
 		WillReturnRows(annotationsRows)
 
+	// No numbers drawn yet (AnyNumbersDrawn)
+	mock.ExpectQuery("SELECT .+ FROM grid_number_sets WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(gridNumberSetColumns()))
+
 	// Grid save (uses transaction)
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE grid_settings SET").WillReturnResult(sqlmock.NewResult(0, 1))
@@ -1001,6 +1011,11 @@ func TestDrawNumbers_DoesNotLockAlreadyLockedPool(t *testing.T) {
 		WithArgs(int64(1)).
 		WillReturnRows(annotationsRows)
 
+	// No numbers drawn yet (AnyNumbersDrawn)
+	mock.ExpectQuery("SELECT .+ FROM grid_number_sets WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(gridNumberSetColumns()))
+
 	// Grid save (uses transaction)
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE grid_settings SET").WillReturnResult(sqlmock.NewResult(0, 1))
@@ -1075,6 +1090,11 @@ func TestDrawManualNumbers_PublishesGridAndPoolUpdated(t *testing.T) {
 		WithArgs(int64(1)).
 		WillReturnRows(annotationsRows)
 
+	// No numbers drawn yet (AnyNumbersDrawn)
+	mock.ExpectQuery("SELECT .+ FROM grid_number_sets WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(gridNumberSetColumns()))
+
 	// Grid save (uses transaction)
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE grid_settings SET").WillReturnResult(sqlmock.NewResult(0, 1))
@@ -1099,6 +1119,151 @@ func TestDrawManualNumbers_PublishesGridAndPoolUpdated(t *testing.T) {
 
 	g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK), rec.Body.String())
 	g.Expect(drainPoolEvents(events)).Should(gomega.Equal([]PoolEvent{{Type: EventGridUpdated}, {Type: EventPoolUpdated}}))
+	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
+// numbers123F is what a pool on the "1st, 2nd, 3rd, Final" rotation has stored
+// for a grid once its numbers are drawn.
+func numbers123FRows(gridID int64, now time.Time) *sqlmock.Rows {
+	rows := sqlmock.NewRows(gridNumberSetColumns())
+	for i, setType := range []model.NumberSetType{model.NumberSetTypeQ1, model.NumberSetTypeQ2, model.NumberSetTypeQ3, model.NumberSetTypeFinal} {
+		rows.AddRow(int64(i+1), gridID, string(setType), "{0,1,2,3,4,5,6,7,8,9}", "{9,8,7,6,5,4,3,2,1,0}", false, now, now)
+	}
+	return rows
+}
+
+// A grid linked to an event keeps the payout config it was created with. When
+// the pool's number rotation changed afterwards, the grid read back as undrawn
+// and a second draw failed on grid_number_sets' unique key with a 500. It must
+// be refused as already drawn instead, without opening a transaction.
+func TestDrawNumbers_RefusesRedrawWhenNumberSetsExist(t *testing.T) {
+	g := gomega.NewWithT(t)
+	s, mock, m := setupTestServerForDrawNumbers(t)
+
+	user := &model.User{
+		Model: m,
+		ID:    100,
+		Store: model.UserStoreAuth0,
+	}
+
+	poolToken := "test-token-redraw"
+	now := time.Now()
+
+	poolRows := sqlmock.NewRows(poolColumns()).
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "123f", "hash", true, false, now.Add(-time.Hour), now, now, 0, false)
+
+	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
+		WithArgs(poolToken).
+		WillReturnRows(poolRows)
+
+	poolForContext, err := s.model.PoolByToken(context.Background(), poolToken)
+	g.Expect(err).ShouldNot(gomega.HaveOccurred())
+
+	// No legacy numbers, and a "Final only" payout config left over from when
+	// the pool used the "Same" rotation
+	gridRows := sqlmock.NewRows(gridColumns()).
+		AddRow(1, int64(1), 0, "Game 1", "Home Team", nil, "Away Team", nil, now, false, "active", now, now, false, nil, "standard")
+
+	mock.ExpectQuery("SELECT .+ FROM grids WHERE id = \\$1 AND pool_id = \\$2").
+		WithArgs(int64(1), int64(1)).
+		WillReturnRows(gridRows)
+
+	mock.ExpectQuery("SELECT .+ FROM grid_settings WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(gridSettingsColumns()).
+			AddRow(int64(1), "#000000", "#FFFFFF", "#FF0000", "#00FF00", "", "", "", now))
+
+	mock.ExpectQuery("SELECT .+ FROM grid_annotations WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows([]string{"grid_id", "square_id", "annotation", "icon"}))
+
+	// The first draw already stored the rotation's sets
+	mock.ExpectQuery("SELECT .+ FROM grid_number_sets WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(numbers123FRows(1, now))
+
+	// No transaction, insert, or pool save may follow
+
+	events := s.broker.Subscribe(poolToken)
+	defer s.broker.Unsubscribe(poolToken, events)
+
+	body := `{"action": "drawNumbers"}`
+	req := httptest.NewRequest(http.MethodPost, "/pool/"+poolToken+"/grid/1", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	ctx := context.WithValue(req.Context(), ctxUserKey, user)
+	ctx = context.WithValue(ctx, ctxPoolKey, poolForContext)
+
+	s.Router.ServeHTTP(rec, req.WithContext(ctx))
+
+	g.Expect(rec.Code).Should(gomega.Equal(http.StatusBadRequest), rec.Body.String())
+	g.Expect(rec.Body.String()).Should(gomega.ContainSubstring("already been drawn"))
+
+	g.Expect(drainPoolEvents(events)).Should(gomega.BeEmpty())
+	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
+// The drawn sets follow the pool's number rotation, not the grid's payout
+// config. A grid paying out "Final only" in a pool that rotates numbers each
+// quarter must still come back with its sets, or it reads as undrawn and the
+// draw button reappears.
+func TestGetPoolTokenGrid_ReturnsNumberSetsWhenPayoutConfigIsStandard(t *testing.T) {
+	g := gomega.NewWithT(t)
+
+	db, mock, err := sqlmock.New()
+	g.Expect(err).ShouldNot(gomega.HaveOccurred())
+
+	m := model.New(db)
+	s := &Server{
+		Router: mux.NewRouter(),
+		model:  m,
+		broker: NewPoolBroker(),
+	}
+	s.Router.Path("/pool/{token}/grid/{id}").Methods(http.MethodGet).Handler(s.getPoolTokenGridIDEndpoint())
+
+	poolToken := "test-token-get-sets"
+	now := time.Now()
+
+	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
+		WithArgs(poolToken).
+		WillReturnRows(sqlmock.NewRows(poolColumns()).
+			AddRow(1, poolToken, int64(100), "Test Pool", "std100", "123f", "hash", true, false, now.Add(-time.Hour), now, now, 0, false))
+
+	pool, err := m.PoolByToken(context.Background(), poolToken)
+	g.Expect(err).ShouldNot(gomega.HaveOccurred())
+
+	mock.ExpectQuery("SELECT .+ FROM grids WHERE id = \\$1 AND pool_id = \\$2").
+		WithArgs(int64(1), int64(1)).
+		WillReturnRows(sqlmock.NewRows(gridColumns()).
+			AddRow(1, int64(1), 0, "Game 1", "Home Team", nil, "Away Team", nil, now, false, "active", now, now, false, nil, "standard"))
+
+	mock.ExpectQuery("SELECT .+ FROM grid_settings WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows(gridSettingsColumns()).
+			AddRow(int64(1), "#000000", "#FFFFFF", "#FF0000", "#00FF00", "", "", "", now))
+
+	mock.ExpectQuery("SELECT .+ FROM grid_annotations WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows([]string{"grid_id", "square_id", "annotation", "icon"}))
+
+	mock.ExpectQuery("SELECT .+ FROM grid_number_sets WHERE grid_id = \\$1").
+		WithArgs(int64(1)).
+		WillReturnRows(numbers123FRows(1, now))
+
+	req := httptest.NewRequest(http.MethodGet, "/pool/"+poolToken+"/grid/1", nil)
+	rec := httptest.NewRecorder()
+	s.Router.ServeHTTP(rec, req.WithContext(context.WithValue(req.Context(), ctxPoolKey, pool)))
+
+	g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK), rec.Body.String())
+
+	var result struct {
+		NumberSets map[string]interface{} `json:"numberSets"`
+	}
+	g.Expect(json.Unmarshal(rec.Body.Bytes(), &result)).Should(gomega.Succeed())
+	g.Expect(result.NumberSets).Should(gomega.HaveLen(4))
+	g.Expect(result.NumberSets).Should(gomega.HaveKey("q1"))
+	g.Expect(result.NumberSets).Should(gomega.HaveKey("final"))
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 }
 

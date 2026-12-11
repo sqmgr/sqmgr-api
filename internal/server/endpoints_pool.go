@@ -775,17 +775,13 @@ func (s *Server) getPoolTokenGridIDEndpoint() http.HandlerFunc {
 			return
 		}
 
-		// Load number sets for multi-set configurations
-		// Need to load if pool config OR grid's payout config is non-standard
-		effectiveConfig := pool.NumberSetConfig()
-		if grid.PayoutConfig() != nil {
-			effectiveConfig = *grid.PayoutConfig()
-		}
-		if effectiveConfig != model.NumberSetConfigStandard {
-			if err := grid.LoadNumberSets(r.Context()); err != nil {
-				s.writeErrorResponse(w, http.StatusInternalServerError, err)
-				return
-			}
+		// Always load number sets. Which sets were drawn follows the pool's number
+		// rotation, while the grid's payout config only decides which periods pay,
+		// so gating this on the payout config hid drawn numbers whenever the two
+		// differed (and the grid looked undrawn).
+		if err := grid.LoadNumberSets(r.Context()); err != nil {
+			s.writeErrorResponse(w, http.StatusInternalServerError, err)
+			return
 		}
 
 		// Load BDL event if linked
@@ -899,13 +895,11 @@ func (s *Server) getPoolTokenSquareIDEndpoint() http.HandlerFunc {
 				grid, err := pool.GridByID(r.Context(), gridID)
 				if err == nil {
 					if err := grid.LoadBDLEvent(r.Context()); err == nil && grid.BDLEvent() != nil {
-						// Load number sets if needed
+						// Always load number sets; see the GET grid endpoint.
+						_ = grid.LoadNumberSets(r.Context())
 						effectiveConfig := pool.NumberSetConfig()
 						if grid.PayoutConfig() != nil {
 							effectiveConfig = *grid.PayoutConfig()
-						}
-						if effectiveConfig != model.NumberSetConfigStandard {
-							_ = grid.LoadNumberSets(r.Context())
 						}
 
 						winningSquares := grid.GetGridWinningSquares(grid.BDLEvent(), effectiveConfig, pool.GridType())
@@ -1716,6 +1710,21 @@ func (s *Server) postPoolTokenGridIDEndpoint() http.HandlerFunc {
 		} else if data.Action != "save" {
 			s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("cannot call action %s without an ID", data.Action))
 			return
+		}
+
+		if data.Action == "drawManualNumbers" || data.Action == "drawNumbers" {
+			// Check for numbers of any kind, not just the sets the pool's current
+			// rotation needs, so a second draw is a 400 rather than a unique key
+			// violation on grid_number_sets.
+			drawn, err := grid.AnyNumbersDrawn(r.Context())
+			if err != nil {
+				s.writeErrorResponse(w, http.StatusInternalServerError, err)
+				return
+			}
+			if drawn {
+				s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("the numbers have already been drawn"))
+				return
+			}
 		}
 
 		switch data.Action {

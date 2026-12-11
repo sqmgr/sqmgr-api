@@ -613,6 +613,30 @@ func (g *Grid) NumbersAreDrawn(config NumberSetConfig) bool {
 	return true
 }
 
+// AnyNumbersDrawn reports whether the grid has numbers of any kind: the legacy
+// home/away numbers or any stored number set. Unlike NumbersAreDrawn it does not
+// depend on a config, so a draw stored under one config is still seen when the
+// grid is read with another (for example a grid whose payout config differs
+// from the pool's number rotation).
+func (g *Grid) AnyNumbersDrawn(ctx context.Context) (bool, error) {
+	if g.homeNumbers != nil || g.awayNumbers != nil {
+		return true, nil
+	}
+
+	sets, err := g.model.GridNumberSetsByGridID(ctx, g.id)
+	if err != nil {
+		return false, err
+	}
+
+	for _, ns := range sets {
+		if ns.HasNumbers() {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
 // DrawAllNumbersRandom atomically draws random numbers for all required sets
 func (g *Grid) DrawAllNumbersRandom(ctx context.Context, config NumberSetConfig) error {
 	setTypes := GetSetTypes(config)
@@ -630,11 +654,9 @@ func (g *Grid) DrawAllNumbersRandom(ctx context.Context, config NumberSetConfig)
 		return fmt.Errorf("beginning transaction: %w", err)
 	}
 
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
+	// Rollback is a no-op once Commit succeeds, so deferring it unconditionally
+	// rolls back every early return below.
+	defer func() { _ = tx.Rollback() }()
 
 	newSets := make(map[NumberSetType]*GridNumberSet)
 	for _, setType := range setTypes {
@@ -690,11 +712,9 @@ func (g *Grid) DrawAllNumbersManual(ctx context.Context, config NumberSetConfig,
 		return fmt.Errorf("beginning transaction: %w", err)
 	}
 
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
+	// Rollback is a no-op once Commit succeeds, so deferring it unconditionally
+	// rolls back every early return below.
+	defer func() { _ = tx.Rollback() }()
 
 	newSets := make(map[NumberSetType]*GridNumberSet)
 	for _, setType := range setTypes {
