@@ -137,17 +137,13 @@ func (g *Grid) JSON() *GridJSON {
 	return json
 }
 
-// JSONWithWinningSquares returns JSON with winning squares calculated
-func (g *Grid) JSONWithWinningSquares(poolConfig NumberSetConfig, gridType GridType) *GridJSON {
+// JSONWithWinningSquares returns JSON with winning squares calculated.
+// rotation is the pool's number set config.
+func (g *Grid) JSONWithWinningSquares(rotation NumberSetConfig, gridType GridType) *GridJSON {
 	json := g.JSON()
 
 	if g.bdlEvent != nil {
-		// Use grid's payout config if set, otherwise fall back to pool's number set config
-		config := poolConfig
-		if g.payoutConfig != nil {
-			config = *g.payoutConfig
-		}
-		result := g.GetGridWinningSquares(g.bdlEvent, config, gridType)
+		result := g.GetGridWinningSquares(g.bdlEvent, rotation, g.EffectivePayoutConfig(rotation), gridType)
 		if len(result.Squares) > 0 {
 			json.WinningSquares = result.Squares
 		}
@@ -280,6 +276,15 @@ func (g *Grid) SetBDLEvent(event *BDLEvent) {
 // PayoutConfig returns the grid's payout configuration
 func (g *Grid) PayoutConfig() *NumberSetConfig {
 	return g.payoutConfig
+}
+
+// EffectivePayoutConfig returns which periods the grid pays out: its own
+// payout config when set, otherwise the pool's number rotation.
+func (g *Grid) EffectivePayoutConfig(rotation NumberSetConfig) NumberSetConfig {
+	if g.payoutConfig != nil {
+		return *g.payoutConfig
+	}
+	return rotation
 }
 
 // SetPayoutConfig sets the payout configuration for the grid

@@ -116,7 +116,7 @@ func TestGetWinningSquares(t *testing.T) {
 	awayNumbers := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
 
 	// Test with standard config (uses final score)
-	result := GetWinningSquares(event, NumberSetConfigStandard, GridTypeStd100, homeNumbers, awayNumbers, nil)
+	result := GetWinningSquares(event, NumberSetConfigStandard, NumberSetConfigStandard, GridTypeStd100, homeNumbers, awayNumbers, nil)
 	g.Expect(result.Squares).Should(gomega.HaveLen(1))
 	// Final: 28-24, home digit 8, away digit 4
 	// Square = (4 * 10) + 8 + 1 = 49
@@ -161,7 +161,7 @@ func TestGetWinningSquaresHFConfig(t *testing.T) {
 		NumberSetTypeFinal: finalSet,
 	}
 
-	result := GetWinningSquares(event, NumberSetConfigHF, GridTypeStd100, nil, nil, numberSets)
+	result := GetWinningSquares(event, NumberSetConfigHF, NumberSetConfigHF, GridTypeStd100, nil, nil, numberSets)
 	g.Expect(result.Squares).Should(gomega.HaveLen(2))
 
 	// Half: 14-10, home digit 4, away digit 0
@@ -409,7 +409,7 @@ func TestGetWinningSquaresHFConfigFallbackToLegacy(t *testing.T) {
 	awayNumbers := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
 
 	// Test HF config with nil numberSets - should fall back to legacy numbers
-	result := GetWinningSquares(event, NumberSetConfigHF, GridTypeStd100, homeNumbers, awayNumbers, nil)
+	result := GetWinningSquares(event, NumberSetConfigHF, NumberSetConfigHF, GridTypeStd100, homeNumbers, awayNumbers, nil)
 	g.Expect(result.Squares).Should(gomega.HaveLen(2))
 
 	// Half: 14-10, home digit 4, away digit 0
@@ -455,7 +455,7 @@ func TestGetWinningSquaresInProgress(t *testing.T) {
 		NumberSetTypeFinal: finalSet,
 	}
 
-	result := GetWinningSquares(event, NumberSetConfig123F, GridTypeStd100, nil, nil, numberSets)
+	result := GetWinningSquares(event, NumberSetConfig123F, NumberSetConfig123F, GridTypeStd100, nil, nil, numberSets)
 
 	// Should only have Q1 and Q2 winning squares (Q3 and Final not complete)
 	g.Expect(result.Squares).Should(gomega.HaveLen(2))
@@ -494,7 +494,7 @@ func TestGetWinningSquaresNCAABHFConfig(t *testing.T) {
 		NumberSetTypeFinal: finalSet,
 	}
 
-	result := GetWinningSquares(event, NumberSetConfigHF, GridTypeStd100, nil, nil, numberSets)
+	result := GetWinningSquares(event, NumberSetConfigHF, NumberSetConfigHF, GridTypeStd100, nil, nil, numberSets)
 
 	// Half should be complete (period >= 2 for NCAAB) so halftime square should exist
 	g.Expect(result.Squares).Should(gomega.HaveKey(NumberSetTypeHalf))
@@ -539,7 +539,7 @@ func TestGetWinningPeriodsForSquare(t *testing.T) {
 	}
 
 	// Get winning squares for HF config
-	winningSquares := GetWinningSquares(event, NumberSetConfigHF, GridTypeStd100, nil, nil, numberSets)
+	winningSquares := GetWinningSquares(event, NumberSetConfigHF, NumberSetConfigHF, GridTypeStd100, nil, nil, numberSets)
 
 	// Half: 14-10, home digit 4, away digit 0 -> Square = (0 * 10) + 4 + 1 = 5
 	// Final: 28-24, home digit 8, away digit 4 -> Square = (4 * 10) + 8 + 1 = 49
@@ -599,7 +599,7 @@ func TestGetWinningPeriodsForSquareMultipleWins(t *testing.T) {
 		NumberSetTypeFinal: finalSet,
 	}
 
-	winningSquares := GetWinningSquares(event, NumberSetConfigHF, GridTypeStd100, nil, nil, numberSets)
+	winningSquares := GetWinningSquares(event, NumberSetConfigHF, NumberSetConfigHF, GridTypeStd100, nil, nil, numberSets)
 
 	// Square 1 should win both Half and Final
 	results := GetWinningPeriodsForSquare(1, winningSquares, event, "HOU", "IND")
@@ -648,4 +648,163 @@ func TestGetWinningPeriodsForSquareNilInputs(t *testing.T) {
 	// Test with nil event
 	results = GetWinningPeriodsForSquare(1, winningSquares, nil, "HOU", "IND")
 	g.Expect(results).Should(gomega.BeNil())
+}
+
+// Every rotation and payout combination must score each paid period with the
+// set in play when that period's score was taken. Each set has different
+// numbers, so the winning square shows which set scored the period.
+func TestGetWinningSquaresRotationAndPayoutCombinations(t *testing.T) {
+	intPtr := func(i int) *int { return &i }
+
+	// Scores at the end of the 1st (7-3), halftime (14-10), the end of the
+	// 3rd (21-17), and the end of the game (28-24)
+	event := &BDLEvent{
+		Status:    BDLEventStatusFinal,
+		HomeQ1:    intPtr(7),
+		AwayQ1:    intPtr(3),
+		HomeQ2:    intPtr(7),
+		AwayQ2:    intPtr(7),
+		HomeQ3:    intPtr(7),
+		AwayQ3:    intPtr(7),
+		HomeScore: intPtr(28),
+		AwayScore: intPtr(24),
+	}
+
+	// shifted returns 0-9 rotated by k, so every source below has its own
+	// numbers and puts a given score in its own square
+	shifted := func(k int) []int {
+		nums := make([]int, 10)
+		for i := range nums {
+			nums[i] = (i + k) % 10
+		}
+		return nums
+	}
+
+	const legacy NumberSetType = "legacy"
+	shifts := map[NumberSetType]int{
+		legacy:             0,
+		NumberSetTypeQ1:    1,
+		NumberSetTypeQ2:    2,
+		NumberSetTypeQ3:    3,
+		NumberSetTypeFinal: 4,
+		NumberSetTypeHalf:  5,
+	}
+
+	tests := []struct {
+		name     string
+		rotation NumberSetConfig
+		payout   NumberSetConfig
+		// noSets leaves the rotation's sets undrawn (a grid drawn before
+		// number rotations existed)
+		noSets bool
+		// want maps each paid period to the source that must score it
+		want map[NumberSetType]NumberSetType
+	}{
+		{
+			name: "same numbers, final only", rotation: NumberSetConfigStandard, payout: NumberSetConfigStandard,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeAll: legacy},
+		},
+		{
+			name: "same numbers, quarterly payouts", rotation: NumberSetConfigStandard, payout: NumberSetConfig123F,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeQ1: legacy, NumberSetTypeQ2: legacy, NumberSetTypeQ3: legacy, NumberSetTypeFinal: legacy},
+		},
+		{
+			name: "same numbers, half and final payouts", rotation: NumberSetConfigStandard, payout: NumberSetConfigHF,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeHalf: legacy, NumberSetTypeFinal: legacy},
+		},
+		{
+			name: "quarterly numbers, final only", rotation: NumberSetConfig123F, payout: NumberSetConfigStandard,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeAll: NumberSetTypeFinal},
+		},
+		{
+			name: "quarterly numbers, half and final payouts", rotation: NumberSetConfig123F, payout: NumberSetConfigHF,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeHalf: NumberSetTypeQ2, NumberSetTypeFinal: NumberSetTypeFinal},
+		},
+		{
+			name: "quarterly numbers, quarterly payouts", rotation: NumberSetConfig123F, payout: NumberSetConfig123F,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeQ1: NumberSetTypeQ1, NumberSetTypeQ2: NumberSetTypeQ2, NumberSetTypeQ3: NumberSetTypeQ3, NumberSetTypeFinal: NumberSetTypeFinal},
+		},
+		{
+			name: "half and final numbers, quarterly payouts", rotation: NumberSetConfigHF, payout: NumberSetConfig123F,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeQ1: NumberSetTypeHalf, NumberSetTypeQ2: NumberSetTypeHalf, NumberSetTypeQ3: NumberSetTypeFinal, NumberSetTypeFinal: NumberSetTypeFinal},
+		},
+		{
+			name: "half and final numbers, final only", rotation: NumberSetConfigHF, payout: NumberSetConfigStandard,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeAll: NumberSetTypeFinal},
+		},
+		{
+			name: "half and final numbers, half and final payouts", rotation: NumberSetConfigHF, payout: NumberSetConfigHF,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeHalf: NumberSetTypeHalf, NumberSetTypeFinal: NumberSetTypeFinal},
+		},
+		{
+			name: "quarterly rotation without drawn sets falls back to legacy numbers", rotation: NumberSetConfig123F, payout: NumberSetConfig123F, noSets: true,
+			want: map[NumberSetType]NumberSetType{NumberSetTypeQ1: legacy, NumberSetTypeQ2: legacy, NumberSetTypeQ3: legacy, NumberSetTypeFinal: legacy},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+
+			// Only the rotation's own sets exist, as after a real draw
+			var numberSets map[NumberSetType]*GridNumberSet
+			if tt.rotation != NumberSetConfigStandard && !tt.noSets {
+				numberSets = make(map[NumberSetType]*GridNumberSet)
+				for _, setType := range GetSetTypes(tt.rotation) {
+					numbers := shifted(shifts[setType])
+					numberSets[setType] = &GridNumberSet{homeNumbers: numbers, awayNumbers: numbers}
+				}
+			}
+
+			legacyNumbers := shifted(shifts[legacy])
+			result := GetWinningSquares(event, tt.rotation, tt.payout, GridTypeStd100, legacyNumbers, legacyNumbers, numberSets)
+
+			want := make(map[NumberSetType]int)
+			for period, source := range tt.want {
+				homeScore, awayScore := event.ScoreForPeriod(period)
+				numbers := shifted(shifts[source])
+				want[period] = CalculateWinningSquare(*homeScore, *awayScore, numbers, numbers, GridTypeStd100)
+				g.Expect(want[period]).Should(gomega.BeNumerically(">", 0))
+			}
+
+			g.Expect(result.Squares).Should(gomega.Equal(want))
+		})
+	}
+}
+
+// A grid created while its pool used the "Same" rotation keeps a "Final only"
+// payout config after the pool switches to quarterly numbers. Its final must
+// be scored with the final set that the draw stored.
+func TestGridJSONWithWinningSquaresUsesPoolRotationForNumbers(t *testing.T) {
+	g := gomega.NewWithT(t)
+	intPtr := func(i int) *int { return &i }
+
+	finalOnly := NumberSetConfigStandard
+	finalNumbers := []int{4, 5, 6, 7, 8, 9, 0, 1, 2, 3}
+	otherNumbers := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+
+	grid := &Grid{
+		payoutConfig: &finalOnly,
+		bdlEvent:     &BDLEvent{Status: BDLEventStatusFinal, HomeScore: intPtr(28), AwayScore: intPtr(24)},
+		numberSets: map[NumberSetType]*GridNumberSet{
+			NumberSetTypeQ1:    {homeNumbers: otherNumbers, awayNumbers: otherNumbers},
+			NumberSetTypeQ2:    {homeNumbers: otherNumbers, awayNumbers: otherNumbers},
+			NumberSetTypeQ3:    {homeNumbers: otherNumbers, awayNumbers: otherNumbers},
+			NumberSetTypeFinal: {homeNumbers: finalNumbers, awayNumbers: finalNumbers},
+		},
+	}
+
+	g.Expect(grid.EffectivePayoutConfig(NumberSetConfig123F)).Should(gomega.Equal(NumberSetConfigStandard))
+
+	json := grid.JSONWithWinningSquares(NumberSetConfig123F, GridTypeStd100)
+
+	// 28-24: home digit 8 sits at position 4 and away digit 4 at position 0
+	// in the final set, so square (0 * 10) + 4 + 1 = 5
+	g.Expect(json.WinningSquares).Should(gomega.Equal(map[NumberSetType]int{NumberSetTypeAll: 5}))
+}
+
+func TestGridEffectivePayoutConfigDefaultsToRotation(t *testing.T) {
+	g := gomega.NewWithT(t)
+
+	g.Expect((&Grid{}).EffectivePayoutConfig(NumberSetConfigHF)).Should(gomega.Equal(NumberSetConfigHF))
 }

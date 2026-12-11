@@ -80,57 +80,82 @@ type WinningPeriodInfo struct {
 	AwayTeamName string        `json:"awayTeamName"`
 }
 
-// GetWinningSquares returns winning squares for each applicable period
-// based on the grid's number configuration and the event's scores
-// Only returns winning squares for periods that are complete
-func GetWinningSquares(event *BDLEvent, config NumberSetConfig, gridType GridType, homeNumbers, awayNumbers []int, numberSets map[NumberSetType]*GridNumberSet) *WinningSquaresResult {
+// periodMoment orders the moments a period's score is taken: the end of the
+// 1st quarter, halftime, the end of the 3rd quarter, and the end of the game.
+// Q2 and Half are both scored at halftime; Q4, Final and All at the end of the
+// game. Sports played in halves score Half at the end of the first half, which
+// ScoreForPeriod already handles, so the order holds for every league.
+func periodMoment(setType NumberSetType) int {
+	switch setType {
+	case NumberSetTypeQ1:
+		return 1
+	case NumberSetTypeQ2, NumberSetTypeHalf:
+		return 2
+	case NumberSetTypeQ3:
+		return 3
+	default:
+		return 4
+	}
+}
+
+// numbersForPeriod returns the drawn numbers in play when period's score is
+// taken: the first set of the rotation scored at or after that moment. A grid
+// on the "Half, Final" rotation pays its 1st quarter from the half set and its
+// 3rd quarter from the final set; one on "1st, 2nd, 3rd, Final" that pays only
+// the final uses the final set.
+//
+// The legacy home/away numbers are used for the "Same" rotation, and as a
+// fallback when the matching set was never drawn (grids drawn before number
+// rotations existed).
+func numbersForPeriod(period NumberSetType, rotation NumberSetConfig, homeNumbers, awayNumbers []int, numberSets map[NumberSetType]*GridNumberSet) ([]int, []int) {
+	if rotation == NumberSetConfigStandard {
+		return homeNumbers, awayNumbers
+	}
+
+	// GetSetTypes lists a rotation's sets in the order they are scored
+	for _, setType := range GetSetTypes(rotation) {
+		if periodMoment(setType) < periodMoment(period) {
+			continue
+		}
+
+		if ns, ok := numberSets[setType]; ok && ns.HasNumbers() {
+			return ns.HomeNumbers(), ns.AwayNumbers()
+		}
+		break
+	}
+
+	return homeNumbers, awayNumbers
+}
+
+// GetWinningSquares returns the winning square for each completed period that
+// pays out. The payout config decides which periods pay; the pool's number
+// rotation decides which drawn numbers each of those periods is scored with.
+// The two can differ: a grid linked to an event keeps the payout config it was
+// given, and "Same" numbers with quarterly payouts is a common setup.
+func GetWinningSquares(event *BDLEvent, rotation, payout NumberSetConfig, gridType GridType, homeNumbers, awayNumbers []int, numberSets map[NumberSetType]*GridNumberSet) *WinningSquaresResult {
 	result := &WinningSquaresResult{
 		Squares: make(map[NumberSetType]int),
 	}
 
-	setTypes := GetSetTypes(config)
-	if setTypes == nil {
-		return result
-	}
-
-	for _, setType := range setTypes {
+	for _, period := range GetSetTypes(payout) {
 		// Only include winning squares for completed periods
-		if !event.IsPeriodComplete(setType) {
+		if !event.IsPeriodComplete(period) {
 			continue
 		}
 
-		homeScore, awayScore := event.ScoreForPeriod(setType)
+		homeScore, awayScore := event.ScoreForPeriod(period)
 		if homeScore == nil || awayScore == nil {
 			continue // Score not available yet
 		}
 
-		var homeNums, awayNums []int
-
-		// For standard config, use the legacy homeNumbers/awayNumbers
-		if config == NumberSetConfigStandard {
-			homeNums = homeNumbers
-			awayNums = awayNumbers
-		} else {
-			// For multi-set configs, try to use the appropriate number set
-			ns, ok := numberSets[setType]
-			if ok && ns.HasNumbers() {
-				homeNums = ns.HomeNumbers()
-				awayNums = ns.AwayNumbers()
-			} else {
-				// Fall back to legacy numbers if number sets don't exist
-				// This supports grids that had numbers drawn before setting a payout config
-				homeNums = homeNumbers
-				awayNums = awayNumbers
-			}
-		}
-
+		homeNums, awayNums := numbersForPeriod(period, rotation, homeNumbers, awayNumbers, numberSets)
 		if len(homeNums) != 10 || len(awayNums) != 10 {
 			continue
 		}
 
 		squareID := CalculateWinningSquare(*homeScore, *awayScore, homeNums, awayNums, gridType)
 		if squareID > 0 {
-			result.Squares[setType] = squareID
+			result.Squares[period] = squareID
 		}
 	}
 
@@ -138,8 +163,8 @@ func GetWinningSquares(event *BDLEvent, config NumberSetConfig, gridType GridTyp
 }
 
 // GetGridWinningSquares is a convenience method that calculates winning squares for a grid
-func (g *Grid) GetGridWinningSquares(event *BDLEvent, config NumberSetConfig, gridType GridType) *WinningSquaresResult {
-	return GetWinningSquares(event, config, gridType, g.HomeNumbers(), g.AwayNumbers(), g.NumberSets())
+func (g *Grid) GetGridWinningSquares(event *BDLEvent, rotation, payout NumberSetConfig, gridType GridType) *WinningSquaresResult {
+	return GetWinningSquares(event, rotation, payout, gridType, g.HomeNumbers(), g.AwayNumbers(), g.NumberSets())
 }
 
 // GetWinningPeriodsForSquare returns the winning period information for a specific square.

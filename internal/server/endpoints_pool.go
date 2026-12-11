@@ -897,12 +897,8 @@ func (s *Server) getPoolTokenSquareIDEndpoint() http.HandlerFunc {
 					if err := grid.LoadBDLEvent(r.Context()); err == nil && grid.BDLEvent() != nil {
 						// Always load number sets; see the GET grid endpoint.
 						_ = grid.LoadNumberSets(r.Context())
-						effectiveConfig := pool.NumberSetConfig()
-						if grid.PayoutConfig() != nil {
-							effectiveConfig = *grid.PayoutConfig()
-						}
-
-						winningSquares := grid.GetGridWinningSquares(grid.BDLEvent(), effectiveConfig, pool.GridType())
+						rotation := pool.NumberSetConfig()
+						winningSquares := grid.GetGridWinningSquares(grid.BDLEvent(), rotation, grid.EffectivePayoutConfig(rotation), pool.GridType())
 
 						// Use team abbreviations from live event
 						var homeTeamName, awayTeamName string
