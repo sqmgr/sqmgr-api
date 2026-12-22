@@ -30,7 +30,7 @@ func TestGridNumberSetHasNumbers(t *testing.T) {
 	g.Expect(gns.HasNumbers()).Should(gomega.BeFalse())
 
 	gns.homeNumbers = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
-	g.Expect(gns.HasNumbers()).Should(gomega.BeFalse())
+	g.Expect(gns.HasNumbers()).Should(gomega.BeTrue(), "a strip has no away numbers")
 
 	gns.awayNumbers = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
 	g.Expect(gns.HasNumbers()).Should(gomega.BeTrue())
@@ -42,20 +42,20 @@ func TestGridNumberSetSetNumbers(t *testing.T) {
 	gns := &GridNumberSet{}
 
 	// Invalid numbers (not 0-9)
-	err := gns.SetNumbers([]int{1, 2, 3}, []int{4, 5, 6})
+	err := gns.SetNumbers(GridTypeStd100, []int{1, 2, 3}, []int{4, 5, 6})
 	g.Expect(err).Should(gomega.Equal(ErrNumbersAreInvalid))
 
 	// Valid numbers
 	homeNums := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
 	awayNums := []int{9, 8, 7, 6, 5, 4, 3, 2, 1, 0}
-	err = gns.SetNumbers(homeNums, awayNums)
+	err = gns.SetNumbers(GridTypeStd100, homeNums, awayNums)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(gns.homeNumbers).Should(gomega.Equal(homeNums))
 	g.Expect(gns.awayNumbers).Should(gomega.Equal(awayNums))
 	g.Expect(gns.manualDraw).Should(gomega.BeTrue())
 
 	// Cannot set numbers twice
-	err = gns.SetNumbers(homeNums, awayNums)
+	err = gns.SetNumbers(GridTypeStd100, homeNums, awayNums)
 	g.Expect(err).Should(gomega.Equal(ErrNumbersAlreadyDrawn))
 }
 
@@ -64,7 +64,7 @@ func TestGridNumberSetSelectRandomNumbers(t *testing.T) {
 
 	gns := &GridNumberSet{}
 
-	err := gns.SelectRandomNumbers()
+	err := gns.SelectRandomNumbers(GridTypeStd100)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(gns.HasNumbers()).Should(gomega.BeTrue())
 	g.Expect(gns.manualDraw).Should(gomega.BeFalse())
@@ -84,7 +84,7 @@ func TestGridNumberSetSelectRandomNumbers(t *testing.T) {
 	g.Expect(awaySum).Should(gomega.Equal(45))
 
 	// Cannot draw twice
-	err = gns.SelectRandomNumbers()
+	err = gns.SelectRandomNumbers(GridTypeStd100)
 	g.Expect(err).Should(gomega.Equal(ErrNumbersAlreadyDrawn))
 }
 

@@ -88,19 +88,22 @@ func (g *GridNumberSet) ManualDraw() bool {
 	return g.manualDraw
 }
 
-// HasNumbers returns true if numbers have been drawn
+// HasNumbers returns true if numbers have been drawn. Only the home numbers are
+// checked because a strip has no away numbers.
 func (g *GridNumberSet) HasNumbers() bool {
-	return g.homeNumbers != nil && g.awayNumbers != nil
+	return g.homeNumbers != nil
 }
 
-// SetNumbers sets the numbers manually
-func (g *GridNumberSet) SetNumbers(homeNumbers, awayNumbers []int) error {
+// SetNumbers sets the numbers manually. A strip takes its one set of numbers as
+// homeNumbers and no awayNumbers.
+func (g *GridNumberSet) SetNumbers(gridType GridType, homeNumbers, awayNumbers []int) error {
 	if g.HasNumbers() {
 		return ErrNumbersAlreadyDrawn
 	}
 
-	if !numbersAreValid(homeNumbers) || !numbersAreValid(awayNumbers) {
-		return ErrNumbersAreInvalid
+	homeNumbers, awayNumbers, err := manualNumbers(gridType, homeNumbers, awayNumbers)
+	if err != nil {
+		return err
 	}
 
 	g.manualDraw = true
@@ -111,24 +114,18 @@ func (g *GridNumberSet) SetNumbers(homeNumbers, awayNumbers []int) error {
 }
 
 // SelectRandomNumbers randomly assigns numbers
-func (g *GridNumberSet) SelectRandomNumbers() error {
+func (g *GridNumberSet) SelectRandomNumbers(gridType GridType) error {
 	if g.HasNumbers() {
 		return ErrNumbersAlreadyDrawn
 	}
 
-	hNums, err := randomNumbers()
+	homeNumbers, awayNumbers, err := drawnNumbers(gridType)
 	if err != nil {
 		return err
 	}
 
-	g.homeNumbers = hNums
-
-	aNums, err := randomNumbers()
-	if err != nil {
-		return err
-	}
-
-	g.awayNumbers = aNums
+	g.homeNumbers = homeNumbers
+	g.awayNumbers = awayNumbers
 	g.manualDraw = false
 
 	return nil

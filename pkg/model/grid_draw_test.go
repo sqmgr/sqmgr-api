@@ -90,7 +90,7 @@ func TestGridDrawAllNumbersRollsBackWhenASetFailsToSave(t *testing.T) {
 
 	draws := map[string]func(*Grid) error{
 		"random": func(grid *Grid) error {
-			return grid.DrawAllNumbersRandom(context.Background(), NumberSetConfig123F)
+			return grid.DrawAllNumbersRandom(context.Background(), GridTypeStd100, NumberSetConfig123F)
 		},
 		"manual": func(grid *Grid) error {
 			sets := map[NumberSetType]NumberSetInput{}
@@ -100,7 +100,7 @@ func TestGridDrawAllNumbersRollsBackWhenASetFailsToSave(t *testing.T) {
 					AwayNumbers: []int{9, 8, 7, 6, 5, 4, 3, 2, 1, 0},
 				}
 			}
-			return grid.DrawAllNumbersManual(context.Background(), NumberSetConfig123F, sets)
+			return grid.DrawAllNumbersManual(context.Background(), GridTypeStd100, NumberSetConfig123F, sets)
 		},
 	}
 

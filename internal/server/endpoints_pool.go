@@ -1642,7 +1642,8 @@ func (s *Server) postPoolTokenGridIDEndpoint() http.HandlerFunc {
 			// Payout configuration (optional, overrides pool's numberSetConfig for payout periods)
 			PayoutConfig *string `json:"payoutConfig,omitempty"`
 
-			// Legacy single set (for "single" config)
+			// Legacy single set (for "single" config). A strip pool sends its one set
+			// of numbers as homeTeamNumbers, here and in numberSets.
 			HomeTeamNumbers []int `json:"homeTeamNumbers"`
 			AwayTeamNumbers []int `json:"awayTeamNumbers"`
 
@@ -1738,13 +1739,13 @@ func (s *Server) postPoolTokenGridIDEndpoint() http.HandlerFunc {
 					}
 				}
 
-				if err := grid.DrawAllNumbersManual(r.Context(), config, numberSets); err != nil {
+				if err := grid.DrawAllNumbersManual(r.Context(), pool.GridType(), config, numberSets); err != nil {
 					s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("could not set manual numbers: %w", err))
 					return
 				}
 			} else {
 				// Legacy single set behavior
-				if err := grid.SetManualNumbers(data.Data.HomeTeamNumbers, data.Data.AwayTeamNumbers); err != nil {
+				if err := grid.SetManualNumbers(pool.GridType(), data.Data.HomeTeamNumbers, data.Data.AwayTeamNumbers); err != nil {
 					s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("could not set manual numbers: %w", err))
 					return
 				}
@@ -1793,7 +1794,7 @@ func (s *Server) postPoolTokenGridIDEndpoint() http.HandlerFunc {
 
 			// Handle multi-set configs
 			if config != model.NumberSetConfigStandard {
-				if err := grid.DrawAllNumbersRandom(r.Context(), config); err != nil {
+				if err := grid.DrawAllNumbersRandom(r.Context(), pool.GridType(), config); err != nil {
 					if err == model.ErrNumbersAlreadyDrawn {
 						s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("the numbers have already been drawn"))
 						return
@@ -1803,7 +1804,7 @@ func (s *Server) postPoolTokenGridIDEndpoint() http.HandlerFunc {
 				}
 			} else {
 				// Legacy single set behavior
-				if err := grid.SelectRandomNumbers(); err != nil {
+				if err := grid.SelectRandomNumbers(pool.GridType()); err != nil {
 					if err == model.ErrNumbersAlreadyDrawn {
 						s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("the numbers have already been drawn"))
 						return

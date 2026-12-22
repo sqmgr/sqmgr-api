@@ -407,6 +407,9 @@ func TestNumberOfSquares(t *testing.T) {
 
 	p.gridType = GridTypeRoll100
 	g.Expect(p.NumberOfSquares()).Should(gomega.Equal(100))
+
+	p.gridType = GridTypeStrip10
+	g.Expect(p.NumberOfSquares()).Should(gomega.Equal(10))
 }
 
 func TestPoolUserID(t *testing.T) {
@@ -468,7 +471,7 @@ func TestCanChangeNumberSetConfig_StandardWithNumbersDrawn(t *testing.T) {
 	grid, err := pool.DefaultGrid(ctx)
 	g.Expect(err).Should(gomega.Succeed())
 
-	err = grid.SelectRandomNumbers()
+	err = grid.SelectRandomNumbers(GridTypeStd100)
 	g.Expect(err).Should(gomega.Succeed())
 
 	err = grid.Save(ctx)
@@ -499,7 +502,7 @@ func TestCanChangeNumberSetConfig_MultiSetWithNumbersDrawn(t *testing.T) {
 	grid, err := pool.DefaultGrid(ctx)
 	g.Expect(err).Should(gomega.Succeed())
 
-	err = grid.DrawAllNumbersRandom(ctx, NumberSetConfig123F)
+	err = grid.DrawAllNumbersRandom(ctx, GridTypeStd100, NumberSetConfig123F)
 	g.Expect(err).Should(gomega.Succeed())
 
 	// Now it should return false since numbers are drawn

@@ -243,7 +243,8 @@ func (g *Grid) AwayNumbers() []int {
 	return g.awayNumbers
 }
 
-// HomeNumbers returns the numbers to be used for the home team
+// HomeNumbers returns the numbers to be used for the home team. For a strip,
+// these are the numbers of its ten squares, and there are no away numbers.
 func (g *Grid) HomeNumbers() []int {
 	return g.homeNumbers
 }
@@ -447,14 +448,16 @@ func (g *Grid) Name() string {
 	return fmt.Sprintf("%s: %s", *g.label, vs)
 }
 
-// SetManualNumbers will set numbers manually (user input)
-func (g *Grid) SetManualNumbers(homeTeamNumbers, awayTeamNumbers []int) error {
+// SetManualNumbers will set numbers manually (user input). A strip takes its one
+// set of numbers as homeTeamNumbers and no awayTeamNumbers.
+func (g *Grid) SetManualNumbers(gridType GridType, homeTeamNumbers, awayTeamNumbers []int) error {
 	if g.homeNumbers != nil || g.awayNumbers != nil {
 		return ErrNumbersAlreadyDrawn
 	}
 
-	if !numbersAreValid(homeTeamNumbers) || !numbersAreValid(awayTeamNumbers) {
-		return ErrNumbersAreInvalid
+	homeTeamNumbers, awayTeamNumbers, err := manualNumbers(gridType, homeTeamNumbers, awayTeamNumbers)
+	if err != nil {
+		return err
 	}
 
 	g.manualDraw = true
@@ -464,6 +467,46 @@ func (g *Grid) SetManualNumbers(homeTeamNumbers, awayTeamNumbers []int) error {
 	return nil
 }
 
+// manualNumbers validates user-supplied numbers for the grid type and returns
+// the home and away numbers to store. A strip has a single set of numbers, kept
+// as the home numbers, so its away numbers must be empty and are stored as nil.
+func manualNumbers(gridType GridType, homeNumbers, awayNumbers []int) ([]int, []int, error) {
+	if !numbersAreValid(homeNumbers) {
+		return nil, nil, ErrNumbersAreInvalid
+	}
+
+	if gridType.IsStrip() {
+		if len(awayNumbers) > 0 {
+			return nil, nil, ErrNumbersAreInvalid
+		}
+		return homeNumbers, nil, nil
+	}
+
+	if !numbersAreValid(awayNumbers) {
+		return nil, nil, ErrNumbersAreInvalid
+	}
+
+	return homeNumbers, awayNumbers, nil
+}
+
+// drawnNumbers randomly draws the home and away numbers for the grid type. A
+// strip has no away numbers.
+func drawnNumbers(gridType GridType) (homeNumbers, awayNumbers []int, err error) {
+	if homeNumbers, err = randomNumbers(); err != nil {
+		return nil, nil, err
+	}
+
+	if gridType.IsStrip() {
+		return homeNumbers, nil, nil
+	}
+
+	if awayNumbers, err = randomNumbers(); err != nil {
+		return nil, nil, err
+	}
+
+	return homeNumbers, awayNumbers, nil
+}
+
 func numbersAreValid(nums []int) bool {
 	if len(nums) != 10 {
 		return false
@@ -471,36 +514,33 @@ func numbersAreValid(nums []int) bool {
 
 	check := make([]int, 10)
 	for _, n := range nums {
-		if n >= 0 && n <= 9 {
-			check[n]++
-			if check[n] > 1 {
-				return false
-			}
+		if n < 0 || n > 9 {
+			return false
+		}
+
+		check[n]++
+		if check[n] > 1 {
+			return false
 		}
 	}
 
 	return true
 }
 
-// SelectRandomNumbers will select random numbers for the home and away team
-func (g *Grid) SelectRandomNumbers() error {
+// SelectRandomNumbers will select random numbers for the home and away team, or
+// for the squares of a strip
+func (g *Grid) SelectRandomNumbers(gridType GridType) error {
 	if g.homeNumbers != nil || g.awayNumbers != nil {
 		return ErrNumbersAlreadyDrawn
 	}
 
-	hNums, err := randomNumbers()
+	homeNumbers, awayNumbers, err := drawnNumbers(gridType)
 	if err != nil {
 		return err
 	}
 
-	g.homeNumbers = hNums
-
-	aNums, err := randomNumbers()
-	if err != nil {
-		return err
-	}
-
-	g.awayNumbers = aNums
+	g.homeNumbers = homeNumbers
+	g.awayNumbers = awayNumbers
 
 	return nil
 }
@@ -598,9 +638,10 @@ func (g *Grid) NumbersAreDrawn(config NumberSetConfig) bool {
 		return false
 	}
 
-	// For "standard" config, check legacy homeNumbers/awayNumbers
+	// For "standard" config, check the legacy numbers. Only the home numbers are
+	// checked because a strip has no away numbers.
 	if config == NumberSetConfigStandard {
-		return g.homeNumbers != nil && g.awayNumbers != nil
+		return g.homeNumbers != nil
 	}
 
 	// For multi-set configs, check each required set
@@ -643,7 +684,7 @@ func (g *Grid) AnyNumbersDrawn(ctx context.Context) (bool, error) {
 }
 
 // DrawAllNumbersRandom atomically draws random numbers for all required sets
-func (g *Grid) DrawAllNumbersRandom(ctx context.Context, config NumberSetConfig) error {
+func (g *Grid) DrawAllNumbersRandom(ctx context.Context, gridType GridType, config NumberSetConfig) error {
 	setTypes := GetSetTypes(config)
 	if setTypes == nil {
 		return fmt.Errorf("invalid number set config: %s", config)
@@ -651,7 +692,7 @@ func (g *Grid) DrawAllNumbersRandom(ctx context.Context, config NumberSetConfig)
 
 	// For "standard" config, use legacy behavior
 	if config == NumberSetConfigStandard {
-		return g.SelectRandomNumbers()
+		return g.SelectRandomNumbers(gridType)
 	}
 
 	tx, err := g.model.DB.BeginTx(ctx, nil)
@@ -666,7 +707,7 @@ func (g *Grid) DrawAllNumbersRandom(ctx context.Context, config NumberSetConfig)
 	newSets := make(map[NumberSetType]*GridNumberSet)
 	for _, setType := range setTypes {
 		ns := g.model.NewGridNumberSet(g.id, setType)
-		if err := ns.SelectRandomNumbers(); err != nil {
+		if err := ns.SelectRandomNumbers(gridType); err != nil {
 			return fmt.Errorf("selecting random numbers for %s: %w", setType, err)
 		}
 		if err := ns.Save(ctx, tx); err != nil {
@@ -690,7 +731,7 @@ type NumberSetInput struct {
 }
 
 // DrawAllNumbersManual atomically sets manual numbers for all required sets
-func (g *Grid) DrawAllNumbersManual(ctx context.Context, config NumberSetConfig, numberSets map[NumberSetType]NumberSetInput) error {
+func (g *Grid) DrawAllNumbersManual(ctx context.Context, gridType GridType, config NumberSetConfig, numberSets map[NumberSetType]NumberSetInput) error {
 	setTypes := GetSetTypes(config)
 	if setTypes == nil {
 		return fmt.Errorf("invalid number set config: %s", config)
@@ -702,7 +743,7 @@ func (g *Grid) DrawAllNumbersManual(ctx context.Context, config NumberSetConfig,
 		if !ok {
 			return fmt.Errorf("missing 'all' number set for 'standard' config")
 		}
-		return g.SetManualNumbers(input.HomeNumbers, input.AwayNumbers)
+		return g.SetManualNumbers(gridType, input.HomeNumbers, input.AwayNumbers)
 	}
 
 	// Validate all required sets are provided
@@ -725,7 +766,7 @@ func (g *Grid) DrawAllNumbersManual(ctx context.Context, config NumberSetConfig,
 	for _, setType := range setTypes {
 		input := numberSets[setType]
 		ns := g.model.NewGridNumberSet(g.id, setType)
-		if err := ns.SetNumbers(input.HomeNumbers, input.AwayNumbers); err != nil {
+		if err := ns.SetNumbers(gridType, input.HomeNumbers, input.AwayNumbers); err != nil {
 			return fmt.Errorf("setting numbers for %s: %w", setType, err)
 		}
 		if err := ns.Save(ctx, tx); err != nil {

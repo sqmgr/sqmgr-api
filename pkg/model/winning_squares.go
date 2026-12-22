@@ -65,6 +65,24 @@ func CalculateWinningSquare(homeScore, awayScore int, homeNumbers, awayNumbers [
 	}
 }
 
+// CalculateStripWinningSquare finds the square of a strip whose number matches
+// the last digit of the two scores added together.
+// Returns 0 if no match (numbers not drawn)
+func CalculateStripWinningSquare(homeScore, awayScore int, numbers []int) int {
+	if len(numbers) != 10 {
+		return 0
+	}
+
+	digit := (homeScore + awayScore) % 10
+	for i, n := range numbers {
+		if n == digit {
+			return i + 1
+		}
+	}
+
+	return 0
+}
+
 // WinningSquaresResult contains the winning squares for each applicable period
 type WinningSquaresResult struct {
 	Squares map[NumberSetType]int `json:"squares"`
@@ -132,6 +150,8 @@ func numbersForPeriod(period NumberSetType, rotation NumberSetConfig, homeNumber
 // rotation decides which drawn numbers each of those periods is scored with.
 // The two can differ: a grid linked to an event keeps the payout config it was
 // given, and "Same" numbers with quarterly payouts is a common setup.
+//
+// A strip's numbers are stored as homeNumbers.
 func GetWinningSquares(event *BDLEvent, rotation, payout NumberSetConfig, gridType GridType, homeNumbers, awayNumbers []int, numberSets map[NumberSetType]*GridNumberSet) *WinningSquaresResult {
 	result := &WinningSquaresResult{
 		Squares: make(map[NumberSetType]int),
@@ -149,11 +169,13 @@ func GetWinningSquares(event *BDLEvent, rotation, payout NumberSetConfig, gridTy
 		}
 
 		homeNums, awayNums := numbersForPeriod(period, rotation, homeNumbers, awayNumbers, numberSets)
-		if len(homeNums) != 10 || len(awayNums) != 10 {
-			continue
-		}
 
-		squareID := CalculateWinningSquare(*homeScore, *awayScore, homeNums, awayNums, gridType)
+		var squareID int
+		if gridType.IsStrip() {
+			squareID = CalculateStripWinningSquare(*homeScore, *awayScore, homeNums)
+		} else {
+			squareID = CalculateWinningSquare(*homeScore, *awayScore, homeNums, awayNums, gridType)
+		}
 		if squareID > 0 {
 			result.Squares[period] = squareID
 		}

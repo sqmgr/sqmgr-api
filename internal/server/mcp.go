@@ -96,7 +96,7 @@ func (s *Server) newMCPServer() *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "get_pool_fill_rates",
 		Description: "How full pools get: the number and percentage of pools with every square claimed, partially claimed, or untouched, plus average/median fill percentage and a histogram of fill buckets. " +
-			"The date range applies to when the pool was created. Optionally restrict to one grid type (std100, std50, std25, roll100) or to archived/unarchived pools.",
+			"The date range applies to when the pool was created. Optionally restrict to one grid type (std100, std50, std25, strip10, roll100) or to archived/unarchived pools.",
 		Annotations: readOnlyHint,
 	}, mcpTool(s, func(ctx context.Context, a *model.Analytics, in poolFillRatesInput) (interface{}, error) {
 		r, err := in.dateRange()
@@ -405,7 +405,7 @@ func (in timeSeriesInput) dateRange() (model.DateRange, error) {
 type poolFillRatesInput struct {
 	Start    string `json:"start,omitempty" jsonschema:"Inclusive start of the pool creation range: YYYY-MM-DD (UTC day) or RFC3339 timestamp."`
 	End      string `json:"end,omitempty" jsonschema:"End of the pool creation range: YYYY-MM-DD (UTC day, the whole day is included) or an exclusive RFC3339 timestamp."`
-	GridType string `json:"grid_type,omitempty" jsonschema:"Only pools of this grid type: std100, std50, std25, or roll100."`
+	GridType string `json:"grid_type,omitempty" jsonschema:"Only pools of this grid type: std100, std50, std25, strip10, or roll100."`
 	Archived *bool  `json:"archived,omitempty" jsonschema:"true for only archived pools, false for only unarchived pools. Omit for both."`
 }
 
@@ -428,7 +428,7 @@ type listPoolsInput struct {
 	OwnerEmail     string   `json:"owner_email,omitempty" jsonschema:"Case-insensitive substring of the pool owner's email address."`
 	Start          string   `json:"start,omitempty" jsonschema:"Inclusive start of the creation date range: YYYY-MM-DD (UTC day) or RFC3339 timestamp."`
 	End            string   `json:"end,omitempty" jsonschema:"End of the creation date range: YYYY-MM-DD (UTC day, the whole day is included) or an exclusive RFC3339 timestamp."`
-	GridType       string   `json:"grid_type,omitempty" jsonschema:"Only pools of this grid type: std100, std50, std25, or roll100."`
+	GridType       string   `json:"grid_type,omitempty" jsonschema:"Only pools of this grid type: std100, std50, std25, strip10, or roll100."`
 	Archived       *bool    `json:"archived,omitempty" jsonschema:"true for only archived pools, false for only unarchived pools. Omit for both."`
 	MinFillPercent *float64 `json:"min_fill_percent,omitempty" jsonschema:"Only pools with at least this percentage of squares claimed (0-100)."`
 	MaxFillPercent *float64 `json:"max_fill_percent,omitempty" jsonschema:"Only pools with at most this percentage of squares claimed (0-100)."`

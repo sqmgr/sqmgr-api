@@ -114,7 +114,7 @@ func TestGrid(t *testing.T) {
 	g.Expect(grid.homeNumbers).Should(gomega.BeNil())
 	g.Expect(grid.awayNumbers).Should(gomega.BeNil())
 
-	g.Expect(grid.SelectRandomNumbers()).Should(gomega.Succeed())
+	g.Expect(grid.SelectRandomNumbers(GridTypeStd100)).Should(gomega.Succeed())
 	g.Expect(len(grid.homeNumbers)).Should(gomega.Equal(10))
 	g.Expect(len(grid.awayNumbers)).Should(gomega.Equal(10))
 
@@ -193,10 +193,10 @@ func TestSelectRandomNumbers(t *testing.T) {
 	g := gomega.NewGomegaWithT(t)
 
 	grid := &Grid{}
-	g.Expect(grid.SelectRandomNumbers()).Should(gomega.Succeed())
+	g.Expect(grid.SelectRandomNumbers(GridTypeStd100)).Should(gomega.Succeed())
 	g.Expect(grid.awayNumbers).ShouldNot(gomega.BeNil())
 	g.Expect(grid.homeNumbers).ShouldNot(gomega.BeNil())
-	g.Expect(grid.SelectRandomNumbers()).Should(gomega.Equal(ErrNumbersAlreadyDrawn))
+	g.Expect(grid.SelectRandomNumbers(GridTypeStd100)).Should(gomega.Equal(ErrNumbersAlreadyDrawn))
 }
 
 func TestGridDelete(t *testing.T) {
