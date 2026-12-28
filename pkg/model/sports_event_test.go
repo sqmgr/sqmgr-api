@@ -19,6 +19,7 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -1252,5 +1253,111 @@ func TestSportsEventStatusIsValid(t *testing.T) {
 
 	for _, status := range []SportsEventStatus{"", "bogus", "FINAL", "postponed"} {
 		g.Expect(status.IsValid()).Should(gomega.BeFalse(), string(status))
+	}
+}
+
+func TestSportsEvent_IsPlayoffGame(t *testing.T) {
+	tests := []struct {
+		league     SportsLeague
+		name       *string
+		postseason bool
+		want       bool
+	}{
+		{SportsLeagueNFL, strPtr("Wild Card Playoffs"), true, true},
+		{SportsLeagueNFL, strPtr("AFC Divisional Playoffs"), true, true},
+		{SportsLeagueNFL, strPtr("NFC Championship"), true, true},
+		{SportsLeagueNFL, strPtr("Super Bowl LXI"), true, true},
+		{SportsLeagueNFL, nil, true, true},
+		{SportsLeagueNFL, strPtr("Pro Bowl Games"), true, false},
+		{SportsLeagueNFL, nil, false, false},
+		{SportsLeagueNCAAF, strPtr("College Football Playoff First Round Game"), true, true},
+		{SportsLeagueNCAAF, strPtr("College Football Playoff Quarterfinal at the Rose Bowl Game Pres. by Prudential"), true, true},
+		{SportsLeagueNCAAF, strPtr("College Football Playoff National Championship Presented by AT&T"), true, true},
+		{SportsLeagueNCAAF, strPtr("Pop-Tarts Bowl"), true, false},
+		{SportsLeagueNCAAF, strPtr("FCS Championship - Semifinals"), true, false},
+		{SportsLeagueNCAAF, nil, true, false},
+	}
+
+	for _, tt := range tests {
+		name := "unnamed"
+		if tt.name != nil {
+			name = *tt.name
+		}
+		t.Run(fmt.Sprintf("%s %s postseason=%v", tt.league, name, tt.postseason), func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			event := &SportsEvent{League: tt.league, Name: tt.name, Postseason: tt.postseason}
+			g.Expect(event.IsPlayoffGame()).Should(gomega.Equal(tt.want))
+		})
+	}
+}
+
+func TestSportsEvent_CalendarDate(t *testing.T) {
+	g := gomega.NewWithT(t)
+
+	date := func(year int, month time.Month, day, hour, minute int) time.Time {
+		return time.Date(year, month, day, hour, minute, 0, 0, time.UTC)
+	}
+
+	// an evening game is already the next day in UTC
+	g.Expect((&SportsEvent{EventDate: date(2027, 1, 26, 0, 30)}).CalendarDate()).Should(gomega.Equal(date(2027, 1, 25, 0, 0)))
+	// midnight Eastern, used when the kickoff time isn't known
+	g.Expect((&SportsEvent{EventDate: date(2027, 1, 16, 5, 0)}).CalendarDate()).Should(gomega.Equal(date(2027, 1, 16, 0, 0)))
+	// daylight saving time
+	g.Expect((&SportsEvent{EventDate: date(2026, 9, 14, 4, 0)}).CalendarDate()).Should(gomega.Equal(date(2026, 9, 14, 0, 0)))
+}
+
+func TestSyncGridsFromEvent_EventDate(t *testing.T) {
+	ensureIntegration(t)
+	g := gomega.NewWithT(t)
+	m := New(getDB())
+	ctx := context.Background()
+
+	event, pool, grid := createTestGridLinkedToEvent(t, m, ctx, "TBD", "TBD", "", "")
+
+	for _, when := range []time.Time{
+		time.Date(2027, 1, 16, 5, 0, 0, 0, time.UTC),
+		time.Date(2027, 1, 18, 1, 15, 0, 0, time.UTC),
+		time.Date(2027, 7, 5, 3, 59, 0, 0, time.UTC),
+	} {
+		event.EventDate = when
+		g.Expect(m.UpsertSportsEvent(ctx, nil, event)).Should(gomega.Succeed())
+
+		_, err := m.SyncGridsFromEvent(ctx, event.ID)
+		g.Expect(err).Should(gomega.Succeed())
+
+		grid, err = pool.GridByID(ctx, grid.ID())
+		g.Expect(err).Should(gomega.Succeed())
+		// the SQL conversion has to agree with CalendarDate
+		g.Expect(grid.EventDate().Equal(event.CalendarDate())).Should(gomega.BeTrue(), "%s: got %s", when, grid.EventDate())
+
+		count, err := m.SyncGridsFromEvent(ctx, event.ID)
+		g.Expect(err).Should(gomega.Succeed())
+		g.Expect(count).Should(gomega.BeZero())
+	}
+}
+
+func TestSyncGridLabelsFromEvent(t *testing.T) {
+	ensureIntegration(t)
+	m := New(getDB())
+	ctx := context.Background()
+
+	for label, want := range map[string]string{
+		"Wild Card Playoffs":          "NFC Wild Card Playoffs",
+		"Wild Card Playoffs - Game 1": "Wild Card Playoffs - Game 1",
+		"":                            "",
+	} {
+		t.Run("label "+label, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			event, pool, grid := createTestGridLinkedToEvent(t, m, ctx, "TBD", "TBD", "", "")
+			grid.SetLabel(label)
+			g.Expect(grid.Save(ctx)).Should(gomega.Succeed())
+
+			_, err := m.SyncGridLabelsFromEvent(ctx, event.ID, "Wild Card Playoffs", "NFC Wild Card Playoffs")
+			g.Expect(err).Should(gomega.Succeed())
+
+			grid, err = pool.GridByID(ctx, grid.ID())
+			g.Expect(err).Should(gomega.Succeed())
+			g.Expect(grid.Label()).Should(gomega.Equal(want))
+		})
 	}
 }

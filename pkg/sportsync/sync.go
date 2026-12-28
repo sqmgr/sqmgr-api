@@ -475,8 +475,9 @@ func (s *Syncer) RefreshEvent(ctx context.Context, event *model.SportsEvent) (*m
 	return updated, nil
 }
 
-// ProcessEvent upserts the teams and event, notifies connected clients when
-// score data changed, and syncs grid team details when the teams changed.
+// ProcessEvent upserts the teams and event, syncs linked grids when the teams,
+// date, or name changed, and notifies connected clients when any of that or the
+// score data changed.
 // Events that a site admin has manually overridden are skipped.
 func (s *Syncer) ProcessEvent(ctx context.Context, league model.SportsLeague, event sports.Event) error {
 	if s.dryRun {
@@ -517,18 +518,12 @@ func (s *Syncer) ProcessEvent(ctx context.Context, league model.SportsLeague, ev
 		return fmt.Errorf("upserting event: %w", err)
 	}
 
-	// Notify connected clients if score-relevant data changed
-	if existingEvent != nil && EventDataChanged(existingEvent, sportsEvent) {
-		if err := s.model.NotifySportsEventUpdated(ctx, sportsEvent.ID); err != nil {
-			s.log.WithError(err).WithField("eventID", sportsEvent.ID).Warn("failed to send sports_event_updated notification")
-		}
-	}
-
-	// Sync grid team names and colors only when team IDs changed (or event is new)
-	teamsChanged := existingEvent == nil ||
-		existingEvent.HomeTeamID != event.HomeTeam.ID ||
-		existingEvent.AwayTeamID != event.AwayTeam.ID
-	if teamsChanged {
+	// Sync the grids' teams and date only when they changed (or event is new)
+	matchupChanged := existingEvent == nil ||
+		existingEvent.HomeTeamID != sportsEvent.HomeTeamID ||
+		existingEvent.AwayTeamID != sportsEvent.AwayTeamID ||
+		!existingEvent.EventDate.Equal(sportsEvent.EventDate)
+	if matchupChanged {
 		gridCount, err := s.model.SyncGridsFromEvent(ctx, sportsEvent.ID)
 		if err != nil {
 			return fmt.Errorf("syncing grids from event: %w", err)
@@ -537,7 +532,26 @@ func (s *Syncer) ProcessEvent(ctx context.Context, league model.SportsLeague, ev
 			s.log.WithFields(logrus.Fields{
 				"eventID":      sportsEvent.ID,
 				"gridsUpdated": gridCount,
-			}).Info("synced grid team names/colors from event")
+			}).Info("synced grid teams/date from event")
+		}
+	}
+
+	if existingEvent == nil {
+		// No grid can be linked to a new event yet, so nobody is watching it
+		return nil
+	}
+
+	renamed := existingEvent.Name != nil && sportsEvent.Name != nil && *existingEvent.Name != *sportsEvent.Name
+	if renamed {
+		if _, err := s.model.SyncGridLabelsFromEvent(ctx, sportsEvent.ID, *existingEvent.Name, *sportsEvent.Name); err != nil {
+			return fmt.Errorf("syncing grid labels from event: %w", err)
+		}
+	}
+
+	// Notify connected clients once the grids are up to date
+	if matchupChanged || renamed || EventDataChanged(existingEvent, sportsEvent) {
+		if err := s.model.NotifySportsEventUpdated(ctx, sportsEvent.ID); err != nil {
+			s.log.WithError(err).WithField("eventID", sportsEvent.ID).Warn("failed to send sports_event_updated notification")
 		}
 	}
 

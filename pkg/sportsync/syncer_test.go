@@ -208,6 +208,68 @@ func TestProcessEvent_NewEventSyncsGrids(t *testing.T) {
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 }
 
+// TestProcessEvent_SyncsGridsWhenMatchupChanges covers a playoff game whose
+// details are filled in on the same ESPN event. Clients are notified after the
+// grids are updated, so that a refreshed page shows the new matchup.
+func TestProcessEvent_SyncsGridsWhenMatchupChanges(t *testing.T) {
+	placeholder := time.Date(2027, 1, 16, 5, 0, 0, 0, time.UTC)
+	kickoff := time.Date(2027, 1, 16, 21, 30, 0, 0, time.UTC)
+
+	tests := []struct {
+		name       string
+		date       time.Time
+		homeID     string
+		eventName  string
+		syncGrids  bool
+		syncLabels bool
+	}{
+		{"nothing changed", placeholder, "-1", "Wild Card Playoffs", false, false},
+		{"teams", placeholder, "26", "Wild Card Playoffs", true, false},
+		{"date", kickoff, "-1", "Wild Card Playoffs", true, false},
+		{"name", placeholder, "-1", "NFC Wild Card Playoffs", false, true},
+		{"everything", kickoff, "26", "NFC Wild Card Playoffs", true, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			syncer, mock := newTestSyncer(t, &fakeClient{}, false)
+
+			mock.ExpectQuery(`SELECT .+ FROM sports_events WHERE espn_id = \$1`).
+				WithArgs("403").
+				WillReturnRows(sqlmock.NewRows(eventColumns).AddRow(
+					int64(11), "403", "nfl", "Wild Card Playoffs", "-1", "-2", placeholder, 2026, nil, true, nil,
+					"scheduled", nil, 0, nil, nil, nil,
+					nil, nil, nil, nil, nil,
+					nil, nil, nil, nil, nil,
+					placeholder, placeholder, placeholder, false,
+				))
+			mock.ExpectExec(`INSERT INTO sports_teams`).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec(`INSERT INTO sports_teams`).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectQuery(`INSERT INTO sports_events`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(11)))
+			if tt.syncGrids {
+				mock.ExpectExec(`UPDATE grids g`).WithArgs(int64(11)).WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectExec(`UPDATE grid_settings gs`).WithArgs(int64(11)).WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+			if tt.syncLabels {
+				mock.ExpectExec(`UPDATE grids SET label`).
+					WithArgs(int64(11), "Wild Card Playoffs", "NFC Wild Card Playoffs").
+					WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+			if tt.syncGrids || tt.syncLabels {
+				mock.ExpectExec(`SELECT pg_notify`).WithArgs("11").WillReturnResult(sqlmock.NewResult(0, 0))
+			}
+
+			err := syncer.ProcessEvent(context.Background(), model.SportsLeagueNFL, sports.Event{
+				ID: "403", Name: tt.eventName, Date: tt.date, Season: 2026, SeasonType: sports.SeasonTypePostseason,
+				HomeTeam: sports.Team{ID: tt.homeID}, AwayTeam: sports.Team{ID: "-2"},
+			})
+			g.Expect(err).ShouldNot(gomega.HaveOccurred())
+			g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+		})
+	}
+}
+
 func TestAllLeagues(t *testing.T) {
 	g := gomega.NewWithT(t)
 	g.Expect(AllLeagues()).Should(gomega.ConsistOf(
