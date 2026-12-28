@@ -1346,23 +1346,27 @@ func applyEventTeamDefaults(info gridTeamInfo, event *model.SportsEvent) gridTea
 	return info
 }
 
-// populateGridFromEvent applies everything the link-to-season flow derives from
-// a sports event to the grid: the event link (which also keeps the loaded event
-// around so that it's included in the response), the event date, and the team
-// names and colors.
+// populateGridFromEvent applies everything the link-to-season and
+// link-to-playoffs flows derive from a sports event to the grid: the event link
+// (which also keeps the loaded event around so that it's included in the
+// response), the event date, and the team names and colors.
+//
+// The event date is stored as the calendar date in US Eastern time, because the
+// UI shows it as a plain date and a night game is already the next day in UTC.
 //
 // The label is deliberately left alone. It backs the optional "Event Name"
 // field in the UI, and linking a season shouldn't fill it in: an empty label
 // lets Grid.Name() fall back to the "Away vs. Home" name built from the team
 // names that are populated here. Leaving it unset also keeps a non-empty label
-// meaningful as a user-customization signal for Grid.IsPristine().
+// meaningful as a user-customization signal for Grid.IsPristine(). Linking the
+// playoffs does label its grids; see linkEventsToPool.
 //
 // It's used for both brand new grids and for a pristine grid that's being
 // reused, so it always starts from empty values rather than from whatever the
 // grid currently holds.
 func populateGridFromEvent(grid *model.Grid, event *model.SportsEvent) {
 	grid.SetBDLEvent(event)
-	grid.SetEventDate(event.EventDate)
+	grid.SetEventDate(event.CalendarDate())
 
 	teamInfo := applyEventTeamDefaults(gridTeamInfo{}, event)
 	grid.SetHomeTeamName(teamInfo.homeTeamName)
@@ -1422,17 +1426,6 @@ func (s *Server) postPoolTokenSeasonEndpoint() http.HandlerFunc {
 		TeamID string `json:"teamId"`
 	}
 
-	// Created counts every game that now has a grid, which includes the
-	// pristine grid that was updated in place. Replaced (0 or 1) reports how
-	// many of those grids already existed, so a caller can tell how many grids
-	// the pool actually gained.
-	type response struct {
-		Created  int               `json:"created"`
-		Replaced int               `json:"replaced"`
-		Skipped  int               `json:"skipped"`
-		Grids    []*model.GridJSON `json:"grids"`
-	}
-
 	return func(w http.ResponseWriter, r *http.Request) {
 		pool, ok := poolFromContext(r.Context())
 		if !ok {
@@ -1446,9 +1439,7 @@ func (s *Server) postPoolTokenSeasonEndpoint() http.HandlerFunc {
 		}
 
 		v := validator.New()
-		if data.League != string(model.SportsLeagueNFL) && data.League != string(model.SportsLeagueNCAAF) {
-			v.AddError("league", "League must be either nfl or ncaaf")
-		}
+		validateFootballLeague(v, data.League)
 
 		if data.TeamID == "" {
 			v.AddError("teamId", "A team is required")
@@ -1478,17 +1469,14 @@ func (s *Server) postPoolTokenSeasonEndpoint() http.HandlerFunc {
 		}
 
 		// A "TBD" team isn't a real team, it's an undetermined playoff bracket
-		// slot. ESPN spreads the bracket across many distinct placeholder team
-		// rows, so matching on the submitted id would only find a subset of the
-		// playoff games. The frontend collapses all of them into a single
-		// "Playoffs" option and sends an arbitrary one of the ids, so link the
-		// league's whole remaining postseason instead.
-		var events []*model.SportsEvent
+		// slot. The playoffs have their own endpoint; only a browser still
+		// running an older version of the site can end up here.
 		if team.IsPlaceholder() {
-			events, err = s.model.UpcomingPostseasonSportsEvents(r.Context(), league)
-		} else {
-			events, err = s.model.UpcomingSportsEventsForTeam(r.Context(), league, data.TeamID)
+			s.writeErrorResponse(w, http.StatusBadRequest, errors.New("to add the playoffs, refresh the page and choose Link to Playoffs"))
+			return
 		}
+
+		events, err := s.model.UpcomingSportsEventsForTeam(r.Context(), league, data.TeamID)
 		if err != nil {
 			s.writeErrorResponse(w, http.StatusInternalServerError, err)
 			return
@@ -1499,119 +1487,210 @@ func (s *Server) postPoolTokenSeasonEndpoint() http.HandlerFunc {
 			return
 		}
 
-		if err := s.model.LoadTeamsForSportsEvents(r.Context(), events); err != nil {
-			s.writeErrorResponse(w, http.StatusInternalServerError, err)
-			return
-		}
-
-		linkedEventIDs, err := pool.LinkedSportsEventIDs(r.Context())
-		if err != nil {
-			s.writeErrorResponse(w, http.StatusInternalServerError, err)
-			return
-		}
-
-		toCreate := make([]*model.SportsEvent, 0, len(events))
-		for _, event := range events {
-			if _, ok := linkedEventIDs[event.ID]; ok {
-				continue
-			}
-
-			toCreate = append(toCreate, event)
-		}
-
-		skipped := len(events) - len(toCreate)
-
-		// If the pool's first grid has never been customized (the untouched
-		// default grid every new pool comes with), the first game is applied to
-		// it rather than creating a new grid in front of it.
-		var reuse *model.Grid
-		if len(toCreate) > 0 {
-			reuse, err = pristineFirstGrid(r.Context(), pool)
-			if err != nil {
-				s.writeErrorResponse(w, http.StatusInternalServerError, err)
-				return
-			}
-		}
-
-		// A reused grid already exists, so it doesn't count against the pool's
-		// capacity
-		newGrids := len(toCreate)
-		if reuse != nil {
-			newGrids--
-		}
-
-		// Pre-flight capacity check so that we don't create a partial set of
-		// grids and then fail part way through. new_grid() enforces the same
-		// limit against the pool's active grids.
-		existing, err := pool.GridsCount(r.Context())
-		if err != nil {
-			s.writeErrorResponse(w, http.StatusInternalServerError, err)
-			return
-		}
-
-		if existing+int64(newGrids) > model.MaxGridsPerPool {
-			s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("adding %d grids would exceed the limit of %d grids per pool. This pool already has %d", newGrids, model.MaxGridsPerPool, existing))
-			return
-		}
-
-		grids := make([]*model.GridJSON, 0, len(toCreate))
-
-		// number of the grids below that already existed and were updated in
-		// place rather than created. It's 0 or 1: only the pool's pristine
-		// first grid is ever reused.
-		replaced := 0
-
-		// publish is deferred-style: every exit path below (success, the grid
-		// limit backstop, and a generic failure part way through) must notify
-		// subscribers if at least one grid was created or replaced.
-		publish := func() {
-			if len(grids) > 0 {
-				s.broker.Publish(pool.Token(), PoolEvent{Type: EventGridUpdated})
-			}
-		}
-
-		for i, event := range toCreate {
-			// The first game replaces the pristine default grid when there is
-			// one; Save() takes the update path for a grid that already has an
-			// ID. Everything after that gets a new grid.
-			grid := reuse
-			isReuse := i == 0 && reuse != nil
-			if !isReuse {
-				grid = pool.NewGrid()
-			}
-
-			populateGridFromEvent(grid, event)
-
-			if err := grid.Save(r.Context()); err != nil {
-				publish()
-
-				// Backstop for a race with a concurrent grid creation that
-				// slipped past the pre-flight check above.
-				if errors.Is(err, model.ErrGridLimit) {
-					s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("%s. %d of %d grids were created before the limit was reached", err, len(grids), len(toCreate)))
-					return
-				}
-
-				s.writeErrorResponse(w, http.StatusInternalServerError, err)
-				return
-			}
-
-			if isReuse {
-				replaced++
-			}
-
-			grids = append(grids, grid.JSON())
-		}
-
-		publish()
-
-		s.writeJSONResponse(w, http.StatusOK, response{
-			Created:  len(grids),
-			Replaced: replaced,
-			Skipped:  skipped,
-			Grids:    grids,
-		})
+		s.linkEventsToPool(w, r, pool, events, false)
 	}
+}
+
+// postPoolTokenPlayoffsEndpoint creates a grid for every remaining game of the
+// league's playoff bracket. ESPN publishes the whole bracket up front with
+// "TBD" teams, so the grids exist from the start and the sports sync fills in
+// teams, dates, and scores as the playoffs progress. Like the season endpoint,
+// it can be safely re-run.
+func (s *Server) postPoolTokenPlayoffsEndpoint() http.HandlerFunc {
+	type payload struct {
+		League string `json:"league"`
+	}
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		pool, ok := poolFromContext(r.Context())
+		if !ok {
+			s.writeErrorResponse(w, http.StatusInternalServerError, nil)
+			return
+		}
+
+		var data payload
+		if ok := s.parseJSONPayload(w, r, &data); !ok {
+			return
+		}
+
+		v := validator.New()
+		validateFootballLeague(v, data.League)
+		if !v.OK() {
+			s.writeJSONResponse(w, http.StatusBadRequest, ErrorResponse{
+				Status:           statusError,
+				Code:             ErrCodeValidation,
+				Error:            validationErrorMessage,
+				ValidationErrors: v.Errors,
+			})
+			return
+		}
+
+		postseason, err := s.model.UpcomingPostseasonSportsEvents(r.Context(), model.SportsLeague(data.League))
+		if err != nil {
+			s.writeErrorResponse(w, http.StatusInternalServerError, err)
+			return
+		}
+
+		// The postseason also holds games outside of the bracket, such as the
+		// college bowl games
+		events := make([]*model.SportsEvent, 0, len(postseason))
+		for _, event := range postseason {
+			if event.IsPlayoffGame() {
+				events = append(events, event)
+			}
+		}
+
+		if len(events) == 0 {
+			s.writeErrorResponse(w, http.StatusBadRequest, errors.New("there are no upcoming playoff games for this league"))
+			return
+		}
+
+		s.linkEventsToPool(w, r, pool, events, true)
+	}
+}
+
+// validateFootballLeague adds a validation error unless the league is one whose
+// season or playoffs can be linked to a pool
+func validateFootballLeague(v *validator.Validator, league string) {
+	if league != string(model.SportsLeagueNFL) && league != string(model.SportsLeagueNCAAF) {
+		v.AddError("league", "League must be either nfl or ncaaf")
+	}
+}
+
+// linkEventsToPool creates a grid for each event that isn't already linked to
+// an active grid in the pool and writes the response. The pool's first grid is
+// used for the first event when it's still pristine.
+//
+// When labelGrids is true each grid is labeled with the event's name (e.g.
+// "Super Bowl LXI"). Without it, playoff games whose teams are undetermined
+// would all be called "TBD vs. TBD".
+func (s *Server) linkEventsToPool(w http.ResponseWriter, r *http.Request, pool *model.Pool, events []*model.SportsEvent, labelGrids bool) {
+	// Created counts every game that now has a grid, which includes the
+	// pristine grid that was updated in place. Replaced (0 or 1) reports how
+	// many of those grids already existed, so a caller can tell how many grids
+	// the pool actually gained.
+	type response struct {
+		Created  int               `json:"created"`
+		Replaced int               `json:"replaced"`
+		Skipped  int               `json:"skipped"`
+		Grids    []*model.GridJSON `json:"grids"`
+	}
+
+	if err := s.model.LoadTeamsForSportsEvents(r.Context(), events); err != nil {
+		s.writeErrorResponse(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	linkedEventIDs, err := pool.LinkedSportsEventIDs(r.Context())
+	if err != nil {
+		s.writeErrorResponse(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	toCreate := make([]*model.SportsEvent, 0, len(events))
+	for _, event := range events {
+		if _, ok := linkedEventIDs[event.ID]; ok {
+			continue
+		}
+
+		toCreate = append(toCreate, event)
+	}
+
+	skipped := len(events) - len(toCreate)
+
+	// If the pool's first grid has never been customized (the untouched
+	// default grid every new pool comes with), the first game is applied to
+	// it rather than creating a new grid in front of it.
+	var reuse *model.Grid
+	if len(toCreate) > 0 {
+		reuse, err = pristineFirstGrid(r.Context(), pool)
+		if err != nil {
+			s.writeErrorResponse(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+
+	// A reused grid already exists, so it doesn't count against the pool's
+	// capacity
+	newGrids := len(toCreate)
+	if reuse != nil {
+		newGrids--
+	}
+
+	// Pre-flight capacity check so that we don't create a partial set of
+	// grids and then fail part way through. new_grid() enforces the same
+	// limit against the pool's active grids.
+	existing, err := pool.GridsCount(r.Context())
+	if err != nil {
+		s.writeErrorResponse(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	if existing+int64(newGrids) > model.MaxGridsPerPool {
+		s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("adding %d grids would exceed the limit of %d grids per pool. This pool already has %d", newGrids, model.MaxGridsPerPool, existing))
+		return
+	}
+
+	grids := make([]*model.GridJSON, 0, len(toCreate))
+
+	// number of the grids below that already existed and were updated in
+	// place rather than created. It's 0 or 1: only the pool's pristine
+	// first grid is ever reused.
+	replaced := 0
+
+	// publish is deferred-style: every exit path below (success, the grid
+	// limit backstop, and a generic failure part way through) must notify
+	// subscribers if at least one grid was created or replaced.
+	publish := func() {
+		if len(grids) > 0 {
+			s.broker.Publish(pool.Token(), PoolEvent{Type: EventGridUpdated})
+		}
+	}
+
+	for i, event := range toCreate {
+		// The first game replaces the pristine default grid when there is
+		// one; Save() takes the update path for a grid that already has an
+		// ID. Everything after that gets a new grid.
+		grid := reuse
+		isReuse := i == 0 && reuse != nil
+		if !isReuse {
+			grid = pool.NewGrid()
+		}
+
+		populateGridFromEvent(grid, event)
+		if labelGrids && event.Name != nil {
+			grid.SetLabel(*event.Name)
+		}
+
+		if err := grid.Save(r.Context()); err != nil {
+			publish()
+
+			// Backstop for a race with a concurrent grid creation that
+			// slipped past the pre-flight check above.
+			if errors.Is(err, model.ErrGridLimit) {
+				s.writeErrorResponse(w, http.StatusBadRequest, fmt.Errorf("%s. %d of %d grids were created before the limit was reached", err, len(grids), len(toCreate)))
+				return
+			}
+
+			s.writeErrorResponse(w, http.StatusInternalServerError, err)
+			return
+		}
+
+		if isReuse {
+			replaced++
+		}
+
+		grids = append(grids, grid.JSON())
+	}
+
+	publish()
+
+	s.writeJSONResponse(w, http.StatusOK, response{
+		Created:  len(grids),
+		Replaced: replaced,
+		Skipped:  skipped,
+		Grids:    grids,
+	})
 }
 
 func (s *Server) postPoolTokenGridIDEndpoint() http.HandlerFunc {

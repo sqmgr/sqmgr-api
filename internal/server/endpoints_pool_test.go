@@ -20,8 +20,10 @@ package server
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -3402,6 +3404,7 @@ func setupTestServerForSeason(t *testing.T) (*Server, sqlmock.Sqlmock, *model.Mo
 	}
 
 	s.Router.Path("/pool/{token}/season").Methods(http.MethodPost).Handler(s.poolManagerHandler(s.postPoolTokenSeasonEndpoint()))
+	s.Router.Path("/pool/{token}/playoffs").Methods(http.MethodPost).Handler(s.poolManagerHandler(s.postPoolTokenPlayoffsEndpoint()))
 
 	return s, mock, m
 }
@@ -3452,11 +3455,11 @@ func expectSeasonPlaceholderTeamQuery(mock sqlmock.Sqlmock, league model.SportsL
 			AddRow(id, string(league), "TBD", "TBD", "TBD", nil, nil, nil, nil, nil, now, now))
 }
 
-// expectSeasonPostseasonTeamQueries mocks the four sports_teams lookups
-// performed by LoadTeamsForSportsEvents for the rows returned by
-// seasonPostseasonEventRows. Each bracket slot is its own placeholder team.
-func expectSeasonPostseasonTeamQueries(mock sqlmock.Sqlmock, league model.SportsLeague) {
-	for _, id := range []string{"tbd-2", "tbd-3", "tbd-4", "tbd-5"} {
+// expectPlayoffTeamQueries mocks the two sports_teams lookups performed by
+// LoadTeamsForSportsEvents for the rows returned by playoffEventRows. ESPN uses
+// the same two placeholder teams for every undetermined bracket slot.
+func expectPlayoffTeamQueries(mock sqlmock.Sqlmock, league model.SportsLeague) {
+	for _, id := range []string{"-1", "-2"} {
 		expectSeasonPlaceholderTeamQuery(mock, league, id)
 	}
 }
@@ -3468,11 +3471,8 @@ func expectSeasonUpcomingEventsQuery(mock sqlmock.Sqlmock, league model.SportsLe
 		WillReturnRows(rows)
 }
 
-// expectSeasonPostseasonEventsQuery mocks the league-wide upcoming-postseason
-// query used for placeholder teams. The pattern asserts on the postseason
-// filter and takes only the league as an argument, so the expectation can't be
-// satisfied by the exact-team query.
-func expectSeasonPostseasonEventsQuery(mock sqlmock.Sqlmock, league model.SportsLeague, rows *sqlmock.Rows) {
+// expectPostseasonEventsQuery mocks the league-wide upcoming-postseason query
+func expectPostseasonEventsQuery(mock sqlmock.Sqlmock, league model.SportsLeague, rows *sqlmock.Rows) {
 	mock.ExpectQuery("SELECT .+ FROM sports_events WHERE league = \\$1 AND postseason = TRUE AND status = 'scheduled'").
 		WithArgs(league).
 		WillReturnRows(rows)
@@ -3601,25 +3601,26 @@ func seasonSingleEventRows(league model.SportsLeague) *sqlmock.Rows {
 			now, now, now, false)
 }
 
-// seasonPostseasonEventRows builds sports_events rows for the league-wide
-// postseason query. Every game is between undetermined bracket slots, and no
-// two games share a placeholder team id — which is exactly why an exact
-// team-id match can't find the whole postseason.
-func seasonPostseasonEventRows(league model.SportsLeague) *sqlmock.Rows {
-	now := time.Now()
-	future := now.Add(24 * time.Hour)
+// playoffEventRow is one postseason game between undetermined teams
+type playoffEventRow struct {
+	id   int64
+	name string
+	date time.Time
+}
 
-	return sqlmock.NewRows(sportsEventColumns()).
-		AddRow(int64(6001), "401101", string(league), nil, "tbd-2", "tbd-3", future, 2025, 1, true, "TBD",
-			"scheduled", nil, nil, nil, nil, nil,
-			nil, nil, nil, nil, nil,
-			nil, nil, nil, nil, nil,
-			now, now, now, false).
-		AddRow(int64(6002), "401102", string(league), "AFC Championship", "tbd-4", "tbd-5", future.Add(7*24*time.Hour), 2025, 2, true, "TBD",
+// playoffEventRows builds sports_events rows for the league-wide postseason
+// query
+func playoffEventRows(league model.SportsLeague, events ...playoffEventRow) *sqlmock.Rows {
+	now := time.Now()
+	rows := sqlmock.NewRows(sportsEventColumns())
+	for _, e := range events {
+		rows.AddRow(e.id, fmt.Sprintf("espn-%d", e.id), string(league), e.name, "-1", "-2", e.date, 2026, 1, true, nil,
 			"scheduled", nil, nil, nil, nil, nil,
 			nil, nil, nil, nil, nil,
 			nil, nil, nil, nil, nil,
 			now, now, now, false)
+	}
+	return rows
 }
 
 // expectSeasonGridSave mocks a full grid.Save() for a brand new grid. The
@@ -3632,6 +3633,12 @@ func seasonPostseasonEventRows(league model.SportsLeague) *sqlmock.Rows {
 // sports_event_id are NULL here: the link to the event is established by the
 // UPDATE that follows, not by the insert.
 func expectSeasonGridSave(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string) {
+	expectLinkedGridSave(mock, gridID, eventID, ord, homeTeamName, awayTeamName, nil, sqlmock.AnyArg())
+}
+
+// expectLinkedGridSave is expectSeasonGridSave with control over the label and
+// event date that are expected to be saved
+func expectLinkedGridSave(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string, label, eventDate driver.Value) {
 	now := time.Now()
 
 	mock.ExpectBegin()
@@ -3642,19 +3649,19 @@ func expectSeasonGridSave(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, 
 	mock.ExpectExec("UPDATE grid_settings SET").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE grids SET").
 		WithArgs(
-			int64(ord),       // $1  ord
-			homeTeamName,     // $2  home_team_name
-			nil,              // $3  home_numbers
-			awayTeamName,     // $4  away_team_name
-			nil,              // $5  away_numbers
-			false,            // $6  manual_draw
-			sqlmock.AnyArg(), // $7  event_date
-			false,            // $8  rollover
-			"active",         // $9  state
-			nil,              // $10 label (never derived from the event)
-			eventID,          // $11 sports_event_id
-			nil,              // $12 payout_config
-			gridID,           // $13 id
+			int64(ord),   // $1  ord
+			homeTeamName, // $2  home_team_name
+			nil,          // $3  home_numbers
+			awayTeamName, // $4  away_team_name
+			nil,          // $5  away_numbers
+			false,        // $6  manual_draw
+			eventDate,    // $7  event_date
+			false,        // $8  rollover
+			"active",     // $9  state
+			label,        // $10 label
+			eventID,      // $11 sports_event_id
+			nil,          // $12 payout_config
+			gridID,       // $13 id
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
@@ -3664,23 +3671,29 @@ func expectSeasonGridSave(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, 
 // Unlike expectSeasonGridSave there is no new_grid() call: the existing row is
 // updated in place.
 func expectSeasonGridReplace(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string) {
+	expectLinkedGridReplace(mock, gridID, eventID, ord, homeTeamName, awayTeamName, nil, sqlmock.AnyArg())
+}
+
+// expectLinkedGridReplace is expectSeasonGridReplace with control over the label and
+// event date that are expected to be saved
+func expectLinkedGridReplace(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string, label, eventDate driver.Value) {
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE grid_settings SET").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE grids SET").
 		WithArgs(
-			int64(ord),       // $1  ord
-			homeTeamName,     // $2  home_team_name
-			nil,              // $3  home_numbers
-			awayTeamName,     // $4  away_team_name
-			nil,              // $5  away_numbers
-			false,            // $6  manual_draw
-			sqlmock.AnyArg(), // $7  event_date
-			false,            // $8  rollover
-			"active",         // $9  state
-			nil,              // $10 label (never derived from the event)
-			eventID,          // $11 sports_event_id
-			nil,              // $12 payout_config
-			gridID,           // $13 id
+			int64(ord),   // $1  ord
+			homeTeamName, // $2  home_team_name
+			nil,          // $3  home_numbers
+			awayTeamName, // $4  away_team_name
+			nil,          // $5  away_numbers
+			false,        // $6  manual_draw
+			eventDate,    // $7  event_date
+			false,        // $8  rollover
+			"active",     // $9  state
+			label,        // $10 label
+			eventID,      // $11 sports_event_id
+			nil,          // $12 payout_config
+			gridID,       // $13 id
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
@@ -3693,7 +3706,15 @@ func expectSeasonHappyPathGridSaves(mock sqlmock.Sqlmock) {
 }
 
 func seasonRequest(s *Server, user *model.User, pool *model.Pool, poolToken, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/pool/"+poolToken+"/season", strings.NewReader(body))
+	return poolPostRequest(s, user, pool, "/pool/"+poolToken+"/season", body)
+}
+
+func playoffsRequest(s *Server, user *model.User, pool *model.Pool, poolToken, body string) *httptest.ResponseRecorder {
+	return poolPostRequest(s, user, pool, "/pool/"+poolToken+"/playoffs", body)
+}
+
+func poolPostRequest(s *Server, user *model.User, pool *model.Pool, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -4377,13 +4398,10 @@ func TestPostPoolTokenSeason_PreFlightAccountsForReusedGrid(t *testing.T) {
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 }
 
-// TestPostPoolTokenSeason_PlaceholderTeamLinksWholePostseason verifies that a
-// "TBD" team is treated as the whole playoff bracket. ESPN gives every
-// undetermined bracket slot its own team row, so the frontend collapses them
-// into a single "Playoffs" option and submits an arbitrary one of the ids. The
-// handler must answer that with the league's entire remaining postseason
-// rather than the games that happen to reference the submitted id.
-func TestPostPoolTokenSeason_PlaceholderTeamLinksWholePostseason(t *testing.T) {
+// TestPostPoolTokenSeason_PlaceholderTeamRejected verifies that a "TBD" team,
+// which only an outdated frontend still submits, is pointed at Link to Playoffs
+// rather than linking anything.
+func TestPostPoolTokenSeason_PlaceholderTeamRejected(t *testing.T) {
 	g := gomega.NewWithT(t)
 	s, mock, m := setupTestServerForSeason(t)
 
@@ -4391,110 +4409,194 @@ func TestPostPoolTokenSeason_PlaceholderTeamLinksWholePostseason(t *testing.T) {
 	poolToken := "test-token-season-tbd"
 	pool := seasonPoolForContext(t, g, s, mock, poolToken)
 
-	sub := s.broker.Subscribe(poolToken)
+	expectSeasonPlaceholderTeamQuery(mock, model.SportsLeagueNFL, "-1")
 
-	// the submitted team is a placeholder
-	expectSeasonPlaceholderTeamQuery(mock, model.SportsLeagueNFL, "tbd-1")
-
-	// ...so the league-wide postseason query runs. Note that no exact-team
-	// query is registered: sqlmock fails the request if the handler runs one.
-	expectSeasonPostseasonEventsQuery(mock, model.SportsLeagueNFL, seasonPostseasonEventRows(model.SportsLeagueNFL))
-
-	expectSeasonPostseasonTeamQueries(mock, model.SportsLeagueNFL)
-
-	expectSeasonLinkedEventsQuery(mock)
-	expectSeasonCustomizedFirstGridLoad(mock)
-	expectSeasonGridsCount(mock, 1)
-
-	// the bracket slots are still undetermined, so both grids get "TBD" team
-	// names and, as always, no label
-	expectSeasonGridSave(mock, 20, 6001, 0, "TBD", "TBD")
-	expectSeasonGridSave(mock, 21, 6002, 1, "TBD", "TBD")
-
-	rec := seasonRequest(s, user, pool, poolToken, `{"league":"nfl","teamId":"tbd-1"}`)
-	g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK))
-
-	var resp seasonResponse
-	g.Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).Should(gomega.Succeed())
-
-	g.Expect(resp.Created).Should(gomega.Equal(2))
-	g.Expect(resp.Replaced).Should(gomega.Equal(0))
-	g.Expect(resp.Skipped).Should(gomega.Equal(0))
-	g.Expect(resp.Grids).Should(gomega.HaveLen(2))
-
-	// the second event has an ESPN name ("AFC Championship"), but the label is
-	// left empty for it too
-	g.Expect(resp.Grids[0]["label"]).Should(gomega.Equal(""))
-	g.Expect(resp.Grids[0]["name"]).Should(gomega.Equal("TBD vs. TBD"))
-	g.Expect(resp.Grids[0]["bdlEventId"]).Should(gomega.BeEquivalentTo(6001))
-	g.Expect(resp.Grids[1]["label"]).Should(gomega.Equal(""))
-	g.Expect(resp.Grids[1]["name"]).Should(gomega.Equal("TBD vs. TBD"))
-	g.Expect(resp.Grids[1]["bdlEventId"]).Should(gomega.BeEquivalentTo(6002))
-
-	g.Expect(drainPoolEvents(sub)).Should(gomega.Equal([]PoolEvent{{Type: EventGridUpdated}}))
-
-	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
-}
-
-// TestPostPoolTokenSeason_PlaceholderTeamAlreadyFullyLinkedIsNoOp verifies that
-// re-running the endpoint for a placeholder team once the postseason is linked
-// creates nothing and publishes nothing.
-func TestPostPoolTokenSeason_PlaceholderTeamAlreadyFullyLinkedIsNoOp(t *testing.T) {
-	g := gomega.NewWithT(t)
-	s, mock, m := setupTestServerForSeason(t)
-
-	user := &model.User{Model: m, ID: 100, Store: model.UserStoreAuth0}
-	poolToken := "test-token-season-tbd-idempotent"
-	pool := seasonPoolForContext(t, g, s, mock, poolToken)
-
-	sub := s.broker.Subscribe(poolToken)
-
-	expectSeasonPlaceholderTeamQuery(mock, model.SportsLeagueNFL, "tbd-1")
-	expectSeasonPostseasonEventsQuery(mock, model.SportsLeagueNFL, seasonPostseasonEventRows(model.SportsLeagueNFL))
-	expectSeasonPostseasonTeamQueries(mock, model.SportsLeagueNFL)
-
-	// both postseason games are already linked
-	expectSeasonLinkedEventsQuery(mock, 6001, 6002)
-
-	expectSeasonGridsCount(mock, 2)
-
-	// note: no grid save expectations are registered
-	rec := seasonRequest(s, user, pool, poolToken, `{"league":"nfl","teamId":"tbd-1"}`)
-	g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK))
-
-	var resp seasonResponse
-	g.Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).Should(gomega.Succeed())
-
-	g.Expect(resp.Created).Should(gomega.Equal(0))
-	g.Expect(resp.Replaced).Should(gomega.Equal(0))
-	g.Expect(resp.Skipped).Should(gomega.Equal(2))
-	g.Expect(resp.Grids).Should(gomega.BeEmpty())
-
-	g.Expect(drainPoolEvents(sub)).Should(gomega.BeEmpty())
-
-	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
-}
-
-// TestPostPoolTokenSeason_PlaceholderTeamNoUpcomingGamesRejected verifies the
-// placeholder branch returns the same message as the exact-team branch when
-// there's nothing to link. The frontend pattern-matches on it.
-func TestPostPoolTokenSeason_PlaceholderTeamNoUpcomingGamesRejected(t *testing.T) {
-	g := gomega.NewWithT(t)
-	s, mock, m := setupTestServerForSeason(t)
-
-	user := &model.User{Model: m, ID: 100, Store: model.UserStoreAuth0}
-	poolToken := "test-token-season-tbd-empty"
-	pool := seasonPoolForContext(t, g, s, mock, poolToken)
-
-	expectSeasonPlaceholderTeamQuery(mock, model.SportsLeagueNFL, "tbd-1")
-	expectSeasonPostseasonEventsQuery(mock, model.SportsLeagueNFL, sqlmock.NewRows(sportsEventColumns()))
-
-	rec := seasonRequest(s, user, pool, poolToken, `{"league":"nfl","teamId":"tbd-1"}`)
+	rec := seasonRequest(s, user, pool, poolToken, `{"league":"nfl","teamId":"-1"}`)
 	g.Expect(rec.Code).Should(gomega.Equal(http.StatusBadRequest))
 
 	var resp ErrorResponse
 	g.Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).Should(gomega.Succeed())
-	g.Expect(resp.Error).Should(gomega.ContainSubstring("no upcoming games"))
+	g.Expect(resp.Error).Should(gomega.ContainSubstring("Link to Playoffs"))
+
+	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
+// TestPostPoolTokenPlayoffs_CreatesLabeledGridsForBracketOnly verifies that only
+// bracket games are linked, that each grid is labeled with its round, and that
+// the event date is the Eastern calendar date.
+func TestPostPoolTokenPlayoffs_CreatesLabeledGridsForBracketOnly(t *testing.T) {
+	// midnight Eastern, ESPN's date for a game without a kickoff time
+	unscheduled := time.Date(2027, 1, 16, 5, 0, 0, 0, time.UTC)
+	jan16 := time.Date(2027, 1, 16, 0, 0, 0, 0, time.UTC)
+	// 7:30pm Eastern on January 25
+	night := time.Date(2027, 1, 26, 0, 30, 0, 0, time.UTC)
+	jan25 := time.Date(2027, 1, 25, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		league  model.SportsLeague
+		first   string
+		outside []string
+		last    string
+	}{
+		{model.SportsLeagueNFL, "Wild Card Playoffs", []string{"Pro Bowl Games"}, "Super Bowl LXI"},
+		{model.SportsLeagueNCAAF, "College Football Playoff Semifinal at the Capital One Orange Bowl",
+			[]string{"Pop-Tarts Bowl", "FCS Championship"}, "College Football Playoff National Championship Presented by AT&T"},
+	}
+
+	for _, tt := range tests {
+		t.Run(string(tt.league), func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			s, mock, m := setupTestServerForSeason(t)
+
+			user := &model.User{Model: m, ID: 100, Store: model.UserStoreAuth0}
+			poolToken := "test-token-playoffs-" + string(tt.league)
+			pool := seasonPoolForContext(t, g, s, mock, poolToken)
+			sub := s.broker.Subscribe(poolToken)
+
+			events := []playoffEventRow{{6001, tt.first, unscheduled}}
+			for i, name := range tt.outside {
+				events = append(events, playoffEventRow{int64(6100 + i), name, night})
+			}
+			events = append(events, playoffEventRow{6002, tt.last, night})
+
+			expectPostseasonEventsQuery(mock, tt.league, playoffEventRows(tt.league, events...))
+			expectPlayoffTeamQueries(mock, tt.league)
+			expectSeasonLinkedEventsQuery(mock)
+			// the pool's untouched first grid is used for the first game
+			expectSeasonFirstGridLoad(mock, 7, nil)
+			expectSeasonGridsCount(mock, 1)
+			expectLinkedGridReplace(mock, 7, 6001, 0, "TBD", "TBD", tt.first, jan16)
+			expectLinkedGridSave(mock, 21, 6002, 1, "TBD", "TBD", tt.last, jan25)
+
+			rec := playoffsRequest(s, user, pool, poolToken, fmt.Sprintf(`{"league":%q}`, tt.league))
+			g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK))
+
+			var resp seasonResponse
+			g.Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).Should(gomega.Succeed())
+			g.Expect(resp.Created).Should(gomega.Equal(2))
+			g.Expect(resp.Replaced).Should(gomega.Equal(1))
+			g.Expect(resp.Skipped).Should(gomega.Equal(0))
+			g.Expect(resp.Grids).Should(gomega.HaveLen(2))
+			g.Expect(resp.Grids[0]["name"]).Should(gomega.Equal(tt.first + ": TBD vs. TBD"))
+			g.Expect(resp.Grids[1]["name"]).Should(gomega.Equal(tt.last + ": TBD vs. TBD"))
+
+			g.Expect(drainPoolEvents(sub)).Should(gomega.Equal([]PoolEvent{{Type: EventGridUpdated}}))
+			g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+		})
+	}
+}
+
+// TestPostPoolTokenPlayoffs_SkipsAlreadyLinkedGames verifies the endpoint can be
+// re-run: linked games are skipped and nothing is published
+func TestPostPoolTokenPlayoffs_SkipsAlreadyLinkedGames(t *testing.T) {
+	g := gomega.NewWithT(t)
+	s, mock, m := setupTestServerForSeason(t)
+
+	user := &model.User{Model: m, ID: 100, Store: model.UserStoreAuth0}
+	poolToken := "test-token-playoffs-idempotent"
+	pool := seasonPoolForContext(t, g, s, mock, poolToken)
+	sub := s.broker.Subscribe(poolToken)
+
+	future := time.Now().Add(24 * time.Hour)
+	expectPostseasonEventsQuery(mock, model.SportsLeagueNFL, playoffEventRows(model.SportsLeagueNFL,
+		playoffEventRow{6001, "AFC Championship", future}, playoffEventRow{6002, "Super Bowl LXI", future}))
+	expectPlayoffTeamQueries(mock, model.SportsLeagueNFL)
+	expectSeasonLinkedEventsQuery(mock, 6001, 6002)
+	expectSeasonGridsCount(mock, 2)
+
+	rec := playoffsRequest(s, user, pool, poolToken, `{"league":"nfl"}`)
+	g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK))
+
+	var resp seasonResponse
+	g.Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).Should(gomega.Succeed())
+	g.Expect(resp.Created).Should(gomega.Equal(0))
+	g.Expect(resp.Skipped).Should(gomega.Equal(2))
+	g.Expect(resp.Grids).Should(gomega.BeEmpty())
+
+	g.Expect(drainPoolEvents(sub)).Should(gomega.BeEmpty())
+	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
+// TestPostPoolTokenPlayoffs_NoPlayoffGamesRejected verifies that a postseason
+// with nothing left but bowl games isn't treated as a bracket. The frontend
+// pattern-matches on the message.
+func TestPostPoolTokenPlayoffs_NoPlayoffGamesRejected(t *testing.T) {
+	g := gomega.NewWithT(t)
+	s, mock, m := setupTestServerForSeason(t)
+
+	user := &model.User{Model: m, ID: 100, Store: model.UserStoreAuth0}
+	poolToken := "test-token-playoffs-empty"
+	pool := seasonPoolForContext(t, g, s, mock, poolToken)
+
+	expectPostseasonEventsQuery(mock, model.SportsLeagueNCAAF, playoffEventRows(model.SportsLeagueNCAAF,
+		playoffEventRow{6001, "Pop-Tarts Bowl", time.Now().Add(24 * time.Hour)}))
+
+	rec := playoffsRequest(s, user, pool, poolToken, `{"league":"ncaaf"}`)
+	g.Expect(rec.Code).Should(gomega.Equal(http.StatusBadRequest))
+
+	var resp ErrorResponse
+	g.Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).Should(gomega.Succeed())
+	g.Expect(resp.Error).Should(gomega.ContainSubstring("no upcoming playoff games"))
+	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
+func TestPostPoolTokenPlayoffs_InvalidLeagueRejected(t *testing.T) {
+	g := gomega.NewWithT(t)
+	s, mock, m := setupTestServerForSeason(t)
+
+	user := &model.User{Model: m, ID: 100, Store: model.UserStoreAuth0}
+	poolToken := "test-token-playoffs-league"
+	pool := seasonPoolForContext(t, g, s, mock, poolToken)
+
+	for _, body := range []string{`{"league":"nba"}`, `{}`} {
+		rec := playoffsRequest(s, user, pool, poolToken, body)
+		g.Expect(rec.Code).Should(gomega.Equal(http.StatusBadRequest))
+
+		var resp ErrorResponse
+		g.Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).Should(gomega.Succeed())
+		g.Expect(resp.ValidationErrors).Should(gomega.HaveKey("league"))
+	}
+	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
+func TestPostPoolTokenPlayoffs_GridLimitCreatesNothing(t *testing.T) {
+	g := gomega.NewWithT(t)
+	s, mock, m := setupTestServerForSeason(t)
+
+	user := &model.User{Model: m, ID: 100, Store: model.UserStoreAuth0}
+	poolToken := "test-token-playoffs-limit"
+	pool := seasonPoolForContext(t, g, s, mock, poolToken)
+
+	future := time.Now().Add(24 * time.Hour)
+	expectPostseasonEventsQuery(mock, model.SportsLeagueNFL, playoffEventRows(model.SportsLeagueNFL,
+		playoffEventRow{6001, "AFC Championship", future}, playoffEventRow{6002, "Super Bowl LXI", future}))
+	expectPlayoffTeamQueries(mock, model.SportsLeagueNFL)
+	expectSeasonLinkedEventsQuery(mock)
+	expectSeasonCustomizedFirstGridLoad(mock)
+	expectSeasonGridsCount(mock, model.MaxGridsPerPool-1)
+
+	rec := playoffsRequest(s, user, pool, poolToken, `{"league":"nfl"}`)
+	g.Expect(rec.Code).Should(gomega.Equal(http.StatusBadRequest))
+	g.Expect(rec.Body.String()).Should(gomega.ContainSubstring("would exceed the limit"))
+	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
+func TestPostPoolTokenPlayoffs_NonManagerForbidden(t *testing.T) {
+	g := gomega.NewWithT(t)
+	s, mock, m := setupTestServerForSeason(t)
+
+	// user 999 doesn't own the pool, so IsManagerOf falls through to the
+	// pools_users membership check
+	user := &model.User{Model: m, ID: 999, Store: model.UserStoreAuth0}
+	poolToken := "test-token-playoffs-forbidden"
+	pool := seasonPoolForContext(t, g, s, mock, poolToken)
+
+	mock.ExpectQuery("SELECT true FROM pools_users WHERE pool_id = \\$1 AND user_id = \\$2 AND is_manager").
+		WithArgs(int64(1), int64(999)).
+		WillReturnError(sql.ErrNoRows)
+
+	rec := playoffsRequest(s, user, pool, poolToken, `{"league":"nfl","teamId":"1"}`)
+	g.Expect(rec.Code).Should(gomega.Equal(http.StatusForbidden))
 
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 }

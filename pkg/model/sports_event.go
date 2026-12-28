@@ -475,18 +475,62 @@ func (m *Model) UpcomingSportsEventsForTeam(ctx context.Context, league SportsLe
 	return m.sportsEventsFromRows(rows)
 }
 
+// cfpEventNamePrefix starts the name of every College Football Playoff game,
+// from the first round to the national championship
+const cfpEventNamePrefix = "College Football Playoff"
+
+// nflProBowlName is contained in the name of the NFL's all-star event
+const nflProBowlName = "Pro Bowl"
+
+// IsPlayoffGame reports whether the event is part of the league's playoff
+// bracket.
+//
+// ESPN's postseason is broader than the playoffs. In college football it also
+// contains every bowl game and the later FCS rounds, and in the NFL it can
+// contain the Pro Bowl. The event's name is the only thing that sets them
+// apart.
+func (e *SportsEvent) IsPlayoffGame() bool {
+	if !e.Postseason {
+		return false
+	}
+
+	name := ""
+	if e.Name != nil {
+		name = *e.Name
+	}
+
+	switch e.League {
+	case SportsLeagueNFL:
+		return !strings.Contains(name, nflProBowlName)
+	case SportsLeagueNCAAF:
+		return strings.HasPrefix(name, cfpEventNamePrefix)
+	default:
+		return true
+	}
+}
+
+// CalendarDate returns the date the event is played on in US Eastern time, as
+// midnight UTC. This is the form grids store their event date in. ESPN also
+// uses midnight Eastern for games whose kickoff time isn't set yet.
+//
+// SyncGridsFromEvent does the same conversion in SQL.
+func (e *SportsEvent) CalendarDate() time.Time {
+	year, month, day := e.EventDate.In(locationNewYork).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
 // UpcomingPostseasonSportsEvents returns every remaining scheduled postseason
 // game in the league for the season that the next upcoming postseason game
 // belongs to.
+//
+// The postseason is broader than the playoffs: see SportsEvent.IsPlayoffGame.
 //
 // This exists because a playoff bracket can't be walked by team id. ESPN
 // publishes each undetermined bracket slot as its own row in sports_teams —
 // distinct ids, but all of them display as "TBD" (see
 // SportsTeam.IsPlaceholder). Asking UpcomingSportsEventsForTeam for one of
 // those ids therefore only returns the handful of games that happen to
-// reference that particular placeholder, not the postseason as a whole. When
-// the requested team is a placeholder, the team filter is dropped and the
-// league's entire remaining postseason is returned instead.
+// reference that particular placeholder, not the postseason as a whole.
 //
 // The season is pinned the same way UpcomingSportsEventsForTeam pins it: to
 // whatever season the chronologically next upcoming game is in, so that a
@@ -871,15 +915,17 @@ func (m *Model) LoadTeamsForSportsEvents(ctx context.Context, events []*SportsEv
 	return nil
 }
 
-// SyncGridsFromEvent syncs team names and colors from a sports event to all linked active grids.
-// Both team names and colors are synced whenever they differ from the event's current teams.
+// SyncGridsFromEvent syncs the event date and the team names and colors from a sports event to all
+// linked active grids. Each is synced whenever it differs from the event's current value. The date is
+// the calendar date in US Eastern time (see SportsEvent.CalendarDate).
 // Returns the total number of rows affected across both queries.
 func (m *Model) SyncGridsFromEvent(ctx context.Context, eventID int64) (int64, error) {
-	// Update grid team names where they differ or are null
+	// Update grid team names and event date where they differ or are null
 	const namesQuery = `
 		UPDATE grids g
 		SET home_team_name = st_home.full_name,
 		    away_team_name = st_away.full_name,
+		    event_date = ((se.event_date AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York')::date,
 		    modified = (NOW() AT TIME ZONE 'utc')
 		FROM sports_events se
 		JOIN sports_teams st_home ON (se.home_team_id = st_home.id AND se.league = st_home.league)
@@ -888,11 +934,12 @@ func (m *Model) SyncGridsFromEvent(ctx context.Context, eventID int64) (int64, e
 		  AND se.id = $1
 		  AND g.state = 'active'
 		  AND (g.home_team_name IS DISTINCT FROM st_home.full_name
-		       OR g.away_team_name IS DISTINCT FROM st_away.full_name)
+		       OR g.away_team_name IS DISTINCT FROM st_away.full_name
+		       OR g.event_date IS DISTINCT FROM ((se.event_date AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York')::date)
 	`
 	namesResult, err := m.DB.ExecContext(ctx, namesQuery, eventID)
 	if err != nil {
-		return 0, fmt.Errorf("syncing grid team names: %w", err)
+		return 0, fmt.Errorf("syncing grid team names and event date: %w", err)
 	}
 	namesCount, err := namesResult.RowsAffected()
 	if err != nil {
@@ -931,6 +978,25 @@ func (m *Model) SyncGridsFromEvent(ctx context.Context, eventID int64) (int64, e
 	}
 
 	return namesCount + colorsCount, nil
+}
+
+// SyncGridLabelsFromEvent renames every active grid that's linked to the event and still labeled with
+// the event's previous name. ESPN renames playoff games once the teams are known (e.g. "Wild Card
+// Playoffs" becomes "NFC Wild Card Playoffs"). A label that was changed by hand is left alone.
+func (m *Model) SyncGridLabelsFromEvent(ctx context.Context, eventID int64, previousName, name string) (int64, error) {
+	const query = `
+		UPDATE grids
+		SET label = $3,
+		    modified = (NOW() AT TIME ZONE 'utc')
+		WHERE sports_event_id = $1
+		  AND state = 'active'
+		  AND label = $2
+	`
+	result, err := m.DB.ExecContext(ctx, query, eventID, previousName, name)
+	if err != nil {
+		return 0, fmt.Errorf("syncing grid labels: %w", err)
+	}
+	return result.RowsAffected()
 }
 
 // PoolTokensByEventID returns pool tokens for all pools that have active grids linked to the given sports event.
