@@ -87,8 +87,8 @@ Key | Description | Default
 `auth0_mgmt_client_id` | Auth0 Management API client ID | _(empty)_
 `auth0_mgmt_client_secret` | Auth0 Management API client secret | _(empty)_
 `cors_allowed_origins` | Comma-separated list of allowed CORS origins | `https://sqmgr.com,https://www.sqmgr.com,https://beta.sqmgr.com,http://localhost:8080`
-`public_url` | Externally reachable base URL of this API (OAuth issuer and MCP resource identifier) | `https://api.sqmgr.com`
-`frontend_url` | Base URL of the web app, which hosts the OAuth authorization page | `https://sqmgr.com`
+`public_url` | Externally reachable base URL of this API (OAuth issuer, MCP resource identifier, and link preview pictures) | `https://api.sqmgr.com`
+`frontend_url` | Base URL of the web app, which hosts the OAuth authorization page and is linked to from pool link previews | `https://sqmgr.com`
 
 ### Command-line Flags
 
@@ -142,6 +142,8 @@ Method | Path | Description
 `GET` | `/` | Health check (returns status and version)
 `GET` | `/pool/configuration` | Get pool configuration options
 `GET` | `/pool/{token}/squares/public` | Get the public (read-only) view of a pool's squares
+`GET` | `/pool/{token}/preview` | Page with link preview tags for messaging apps. A pool that needs a password also needs `?invite={invite}`; otherwise it's a 404
+`GET` | `/pool/{token}/preview.png` | The picture for the link preview. Takes the same `invite`
 `GET` | `/pool/{token}/events` | Server-sent event stream of pool/score updates
 `POST` | `/user/guest` | Create a guest user account
 `GET` | `/sports/leagues` | List supported leagues

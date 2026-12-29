@@ -110,6 +110,12 @@ func (p *Pool) IsLocked() bool {
 	return p.locks.Before(time.Now())
 }
 
+// IsPublic reports whether anyone who has the pool's token can see it, without
+// a password or an invite.
+func (p *Pool) IsPublic() bool {
+	return !p.PasswordRequired() || (p.IsLocked() && p.OpenAccessOnLock())
+}
+
 // Locks is a getter for locks
 func (p *Pool) Locks() time.Time {
 	return p.locks

@@ -38,6 +38,8 @@ func (s *Server) setupRoutes() {
 	s.Router.Path("/").Methods(http.MethodGet).Handler(s.getHealthEndpoint())
 	s.Router.Path("/pool/configuration").Methods(http.MethodGet).Handler(s.getPoolConfiguration())
 	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/squares/public").Methods(http.MethodGet).Handler(s.getPoolTokenSquaresPublicEndpoint())
+	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/preview").Methods(http.MethodGet, http.MethodHead).Handler(s.getPoolTokenPreviewEndpoint())
+	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/preview.png").Methods(http.MethodGet, http.MethodHead).Handler(s.getPoolTokenPreviewImageEndpoint())
 	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/events").Methods(http.MethodGet).Handler(s.getPoolTokenEventsEndpoint())
 	s.Router.Path("/user/guest").Methods(http.MethodPost).Handler(s.postUserGuestEndpoint())
 

@@ -84,6 +84,12 @@ func (m *Model) PoolInviteByToken(ctx context.Context, token string) (*PoolInvit
 	return invite, nil
 }
 
+// IsValidFor reports whether the invite can still be used to join the pool. It
+// can't once it expires or the pool's join password changes.
+func (i *PoolInvite) IsValidFor(pool *Pool) bool {
+	return i.PoolID == pool.ID() && pool.CheckIDIsValid(i.CheckID) && time.Now().Before(i.ExpiresAt)
+}
+
 // ActiveInvite returns the current valid invite for the pool (matching check_id, not expired), or nil if none exists
 func (p *Pool) ActiveInvite(ctx context.Context) (*PoolInvite, error) {
 	invite := &PoolInvite{}

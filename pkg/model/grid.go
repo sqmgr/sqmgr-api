@@ -448,6 +448,16 @@ func (g *Grid) Name() string {
 	return fmt.Sprintf("%s: %s", *g.label, vs)
 }
 
+// DisplayName is Name for people who may not have seen the pool before. It leaves
+// out the placeholder team names, so it is empty until the grid is set up.
+func (g *Grid) DisplayName() string {
+	if g.homeTeamName == nil && g.awayTeamName == nil {
+		return g.Label()
+	}
+
+	return g.Name()
+}
+
 // SetManualNumbers will set numbers manually (user input). A strip takes its one
 // set of numbers as homeTeamNumbers and no awayTeamNumbers.
 func (g *Grid) SetManualNumbers(gridType GridType, homeTeamNumbers, awayTeamNumbers []int) error {

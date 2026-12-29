@@ -738,3 +738,23 @@ func TestPoolCollectionsSearch(t *testing.T) {
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(3)))
 }
+
+func TestPoolIsPublic(t *testing.T) {
+	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+
+	for name, test := range map[string]struct {
+		pool   Pool
+		public bool
+	}{
+		"no password":                        {Pool{}, true},
+		"password":                           {Pool{passwordRequired: true}, false},
+		"password, locked":                   {Pool{passwordRequired: true, locks: past}, false},
+		"password until locked, open":        {Pool{passwordRequired: true, openAccessOnLock: true}, false},
+		"password until locked, locks later": {Pool{passwordRequired: true, openAccessOnLock: true, locks: future}, false},
+		"password until locked, locked":      {Pool{passwordRequired: true, openAccessOnLock: true, locks: past}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gomega.NewWithT(t).Expect(test.pool.IsPublic()).Should(gomega.Equal(test.public))
+		})
+	}
+}

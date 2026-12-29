@@ -397,3 +397,20 @@ func TestGridIsPristine(t *testing.T) {
 	grid.SetLabel("")
 	g.Expect(grid.IsPristine()).Should(gomega.BeTrue())
 }
+
+func TestGridDisplayName(t *testing.T) {
+	g := gomega.NewWithT(t)
+
+	grid := &Grid{}
+	g.Expect(grid.DisplayName()).Should(gomega.BeEmpty())
+
+	grid.SetLabel("Championship")
+	g.Expect(grid.DisplayName()).Should(gomega.Equal("Championship"))
+
+	grid.SetAwayTeamName("Rivertown")
+	g.Expect(grid.DisplayName()).Should(gomega.Equal("Championship: Rivertown vs. Home Team"))
+
+	grid.SetHomeTeamName("Lakeside")
+	grid.SetLabel("")
+	g.Expect(grid.DisplayName()).Should(gomega.Equal("Rivertown vs. Lakeside"))
+}

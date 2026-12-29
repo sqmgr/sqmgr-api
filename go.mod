@@ -16,6 +16,7 @@ require (
 	github.com/sirupsen/logrus v1.9.4
 	github.com/spf13/viper v1.21.0
 	github.com/synacor/argon2id v0.0.0-20230524014008-76b7ad2e1f84
+	golang.org/x/image v0.44.0
 	golang.org/x/lint v0.0.0-20241112194109-818c5a804067
 	golang.org/x/time v0.15.0
 )

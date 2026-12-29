@@ -104,3 +104,22 @@ func TestPoolInviteByToken_NotFound(t *testing.T) {
 
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 }
+
+func TestPoolInviteIsValidFor(t *testing.T) {
+	pool := &Pool{id: 1, checkID: 2}
+	later, earlier := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
+
+	for name, test := range map[string]struct {
+		invite PoolInvite
+		valid  bool
+	}{
+		"valid":                  {PoolInvite{PoolID: 1, CheckID: 2, ExpiresAt: later}, true},
+		"expired":                {PoolInvite{PoolID: 1, CheckID: 2, ExpiresAt: earlier}, false},
+		"for another pool":       {PoolInvite{PoolID: 9, CheckID: 2, ExpiresAt: later}, false},
+		"before password change": {PoolInvite{PoolID: 1, CheckID: 1, ExpiresAt: later}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gomega.NewWithT(t).Expect(test.invite.IsValidFor(pool)).Should(gomega.Equal(test.valid))
+		})
+	}
+}

@@ -69,7 +69,7 @@ func (s *Server) poolHandler(next http.Handler) http.Handler {
 
 		// Site admins can access any pool without joining
 		if !user.IsSiteAdmin {
-			if (pool.IsLocked() && pool.OpenAccessOnLock()) || !pool.PasswordRequired() {
+			if pool.IsPublic() {
 				// Auto-join user to pool since no password is required
 				if err := user.JoinPool(r.Context(), pool); err != nil {
 					s.writeErrorResponse(w, http.StatusInternalServerError, err)
@@ -832,10 +832,7 @@ func (s *Server) getPoolTokenSquaresPublicEndpoint() http.HandlerFunc {
 			return
 		}
 
-		// Auth required when password is required AND pool is not in open-access state
-		// Open access: !PasswordRequired() OR (IsLocked() AND OpenAccessOnLock())
-		authRequired := pool.PasswordRequired() && (!pool.IsLocked() || !pool.OpenAccessOnLock())
-		if authRequired {
+		if !pool.IsPublic() {
 			_, password, ok := r.BasicAuth()
 			if !ok || !pool.PasswordIsValid(password) {
 				w.Header().Set("WWW-Authenticate", `Basic realm="Pool Access"`)
@@ -2228,9 +2225,7 @@ func (s *Server) postPoolTokenMemberEndpoint() http.HandlerFunc {
 				return
 			}
 
-			if invite.PoolID != pool.ID() ||
-				!pool.CheckIDIsValid(invite.CheckID) ||
-				time.Now().After(invite.ExpiresAt) {
+			if !invite.IsValidFor(pool) {
 				s.writeErrorResponse(w, http.StatusBadRequest, errors.New("invalid invite token"))
 				return
 			}
