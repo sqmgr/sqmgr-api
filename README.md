@@ -164,6 +164,7 @@ Method | Path | Description
 `GET` | `/pool/{token}` | Get pool details
 `POST` | `/pool/{token}` | Update pool settings _(manager)_
 `POST` | `/pool/{token}/member` | Add member to pool
+`POST` | `/pool/{token}/event` | Record how the pool was set up or found, such as `{"event": "arrived", "detail": "qr"}`. Doesn't save who did it
 `GET` | `/pool/{token}/grid` | List grids in pool
 `GET` | `/pool/{token}/grid/{id}` | Get specific grid
 `POST` | `/pool/{token}/grid/{id}` | Update grid _(manager)_
