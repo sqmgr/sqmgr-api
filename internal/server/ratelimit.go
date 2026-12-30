@@ -38,6 +38,7 @@ type RateLimiter struct {
 type visitor struct {
 	limiter  *rate.Limiter
 	lastSeen time.Time
+	attempt  sync.Mutex // held while Attempt runs a check
 }
 
 // NewRateLimiter creates a new rate limiter with the specified rate and burst
@@ -54,18 +55,21 @@ func NewRateLimiter(r rate.Limit, burst int) *RateLimiter {
 }
 
 func (rl *RateLimiter) getVisitor(ip string) *rate.Limiter {
+	return rl.visit(ip).limiter
+}
+
+func (rl *RateLimiter) visit(ip string) *visitor {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
 	v, exists := rl.visitors[ip]
 	if !exists {
-		limiter := rate.NewLimiter(rl.rate, rl.burst)
-		rl.visitors[ip] = &visitor{limiter: limiter, lastSeen: time.Now()}
-		return limiter
+		v = &visitor{limiter: rate.NewLimiter(rl.rate, rl.burst)}
+		rl.visitors[ip] = v
 	}
 
 	v.lastSeen = time.Now()
-	return v.limiter
+	return v
 }
 
 func (rl *RateLimiter) cleanupVisitors() {
@@ -122,6 +126,26 @@ func (rl *RateLimiter) IsLimited(ip string) bool {
 	}
 
 	return v.limiter.Tokens() < 1
+}
+
+// Attempt runs a check, such as comparing a password, unless the IP has failed
+// too many of them. Only failures count, so any number of people behind one IP
+// can pass. Checks for an IP run one at a time; otherwise many could start before
+// the first failure is counted.
+func (rl *RateLimiter) Attempt(ip string, check func() bool) (passed, limited bool) {
+	v := rl.visit(ip)
+	v.attempt.Lock()
+	defer v.attempt.Unlock()
+
+	if v.limiter.Tokens() < 1 {
+		return false, true
+	}
+
+	if !check() {
+		v.limiter.Allow()
+		return false, false
+	}
+	return true, false
 }
 
 func getIP(r *http.Request) string {

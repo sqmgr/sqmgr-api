@@ -42,12 +42,16 @@ type Server struct {
 	smjwt           *smjwt.SMJWT
 	rateLimiter     *RateLimiter
 	authRateLimiter *RateLimiter
-	auth0Client     *auth0.Client
-	broker          *PoolBroker
-	pgListener      *PGListener
-	mcpServer       *mcp.Server
-	syncer          *sportsync.Syncer
-	syncRuns        *syncRunner
+
+	passwordRateLimiter *RateLimiter
+	previewRateLimiter  *RateLimiter
+
+	auth0Client *auth0.Client
+	broker      *PoolBroker
+	pgListener  *PGListener
+	mcpServer   *mcp.Server
+	syncer      *sportsync.Syncer
+	syncRuns    *syncRunner
 }
 
 // New returns a new server object
@@ -60,11 +64,19 @@ func New(version string, db *sql.DB) *Server {
 		logrus.WithError(err).Fatal("could not load private key")
 	}
 
-	// Rate limit: 10 requests per second with burst of 20
-	rl := NewRateLimiter(10, 20)
+	// Rate limit: 50 requests per second with burst of 300. People at the same
+	// party share an IP, and every claim makes all of their pages reload the squares.
+	rl := NewRateLimiter(50, 300)
 
 	// Auth rate limit: 5 failed attempts per minute per IP
 	authRL := NewRateLimiter(5.0/60.0, 5)
+
+	// Pool password rate limit: 10 wrong passwords per minute per IP
+	passwordRL := NewRateLimiter(10.0/60.0, 10)
+
+	// Link preview rate limit: 10 requests per second with burst of 20, as
+	// pictures are drawn for each request
+	previewRL := NewRateLimiter(10, 20)
 
 	// Initialize Auth0 Management API client
 	auth0Client := auth0.NewClient(auth0.Config{
@@ -81,9 +93,13 @@ func New(version string, db *sql.DB) *Server {
 		version:         version,
 		rateLimiter:     rl,
 		authRateLimiter: authRL,
-		auth0Client:     auth0Client,
-		broker:          NewPoolBroker(),
-		syncRuns:        &syncRunner{},
+
+		passwordRateLimiter: passwordRL,
+		previewRateLimiter:  previewRL,
+
+		auth0Client: auth0Client,
+		broker:      NewPoolBroker(),
+		syncRuns:    &syncRunner{},
 	}
 	s.mcpServer = s.newMCPServer()
 

@@ -78,7 +78,11 @@ func newOAuthTestServer(t *testing.T) (*Server, sqlmock.Sqlmock) {
 		smjwt:           sj,
 		rateLimiter:     NewRateLimiter(1000, 1000),
 		authRateLimiter: NewRateLimiter(1000, 1000),
-		broker:          NewPoolBroker(),
+
+		passwordRateLimiter: NewRateLimiter(1000, 1000),
+		previewRateLimiter:  NewRateLimiter(1000, 1000),
+
+		broker: NewPoolBroker(),
 	}
 	s.mcpServer = s.newMCPServer()
 	s.setupRoutes()

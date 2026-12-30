@@ -834,7 +834,14 @@ func (s *Server) getPoolTokenSquaresPublicEndpoint() http.HandlerFunc {
 
 		if !pool.IsPublic() {
 			_, password, ok := r.BasicAuth()
-			if !ok || !pool.PasswordIsValid(password) {
+			if ok {
+				var limited bool
+				if ok, limited = s.checkPoolPassword(r, pool, password); limited {
+					s.writeErrorResponse(w, http.StatusTooManyRequests, errTooManyPasswords)
+					return
+				}
+			}
+			if !ok {
 				w.Header().Set("WWW-Authenticate", `Basic realm="Pool Access"`)
 				s.writeErrorResponse(w, http.StatusUnauthorized, errors.New("authentication required"))
 				return
@@ -2188,6 +2195,16 @@ func (s *Server) deletePoolTokenGridIDSquareSquareIDAnnotationEndpoint() http.Ha
 	}
 }
 
+var errTooManyPasswords = errors.New("too many wrong passwords, please try again in a minute")
+
+// checkPoolPassword compares a pool's join password, limiting how many wrong
+// ones an IP can try.
+func (s *Server) checkPoolPassword(r *http.Request, pool *model.Pool, password string) (ok, limited bool) {
+	return s.passwordRateLimiter.Attempt(getIP(r), func() bool {
+		return pool.PasswordIsValid(password)
+	})
+}
+
 func (s *Server) postPoolTokenMemberEndpoint() http.HandlerFunc {
 	type payload struct {
 		Password string `json:"password"`
@@ -2253,7 +2270,10 @@ func (s *Server) postPoolTokenMemberEndpoint() http.HandlerFunc {
 				s.writeErrorResponse(w, http.StatusBadRequest, errors.New("invalid join token"))
 				return
 			}
-		} else if !pool.PasswordIsValid(data.Password) {
+		} else if ok, limited := s.checkPoolPassword(r, pool, data.Password); limited {
+			s.writeErrorResponse(w, http.StatusTooManyRequests, errTooManyPasswords)
+			return
+		} else if !ok {
 			s.writeErrorResponse(w, http.StatusBadRequest, errors.New("password is invalid"))
 			return
 		}

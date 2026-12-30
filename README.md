@@ -297,7 +297,9 @@ All authenticated requests require a valid JWT in the `Authorization: Bearer <to
 
 ## Rate Limiting
 
-- 10 requests/second per IP with burst of 20 on all routes
+- 50 requests/second per IP with burst of 300 on all routes. CORS preflight requests don't count.
+- 10 requests/second per IP with burst of 20 on link previews
+- 10 wrong pool passwords per minute per IP
 - 5 failed authentication attempts per minute per IP on authenticated routes
 - Respects `X-Forwarded-For` and `X-Real-IP` headers
 

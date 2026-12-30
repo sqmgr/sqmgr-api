@@ -39,9 +39,10 @@ func setupTestServerWithMock(t *testing.T) (*Server, sqlmock.Sqlmock) {
 	}
 
 	s := &Server{
-		Router: mux.NewRouter(),
-		model:  model.New(db),
-		broker: NewPoolBroker(),
+		passwordRateLimiter: NewRateLimiter(1000, 1000),
+		Router:              mux.NewRouter(),
+		model:               model.New(db),
+		broker:              NewPoolBroker(),
 	}
 
 	// Register the public squares endpoint

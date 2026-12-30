@@ -26,20 +26,32 @@ import (
 	"github.com/sqmgr/sqmgr-api/internal/config"
 )
 
+// corsMaxAge is how many seconds browsers may remember the answer to a preflight
+// request. Chrome allows no more than 2 hours.
+const corsMaxAge = 7200
+
 var optionsHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
 
 func (s *Server) setupRoutes() {
-	// Apply request ID, security headers, and rate limiting to all routes
+	// Apply request ID, security headers, CORS, and rate limiting to all routes.
+	// CORS comes before rate limiting so that preflight requests, which it answers
+	// itself, don't count, and so that browsers can read the rate limit error.
 	s.Router.Use(s.requestIDMiddleware)
 	s.Router.Use(s.securityHeaders)
+	s.Router.Use(cors.New(cors.Options{
+		AllowedOrigins: config.CORSAllowedOrigins(),
+		AllowedMethods: []string{http.MethodGet, http.MethodDelete, http.MethodPost, http.MethodPatch},
+		AllowedHeaders: []string{"Authorization", "Content-Type"},
+		MaxAge:         corsMaxAge,
+	}).Handler)
 	s.Router.Use(s.rateLimiter.Limit)
 
 	// these routes do NOT require auth
 	s.Router.Path("/").Methods(http.MethodGet).Handler(s.getHealthEndpoint())
 	s.Router.Path("/pool/configuration").Methods(http.MethodGet).Handler(s.getPoolConfiguration())
 	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/squares/public").Methods(http.MethodGet).Handler(s.getPoolTokenSquaresPublicEndpoint())
-	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/preview").Methods(http.MethodGet, http.MethodHead).Handler(s.getPoolTokenPreviewEndpoint())
-	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/preview.png").Methods(http.MethodGet, http.MethodHead).Handler(s.getPoolTokenPreviewImageEndpoint())
+	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/preview").Methods(http.MethodGet, http.MethodHead).Handler(s.previewRateLimiter.Limit(s.getPoolTokenPreviewEndpoint()))
+	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/preview.png").Methods(http.MethodGet, http.MethodHead).Handler(s.previewRateLimiter.Limit(s.getPoolTokenPreviewImageEndpoint()))
 	s.Router.Path("/pool/{token:[A-Za-z0-9_-]+}/events").Methods(http.MethodGet).Handler(s.getPoolTokenEventsEndpoint())
 	s.Router.Path("/user/guest").Methods(http.MethodPost).Handler(s.postUserGuestEndpoint())
 
@@ -162,11 +174,4 @@ func (s *Server) setupRoutes() {
 	for tpl := range pathTemplates {
 		s.Router.Path(tpl).Methods(http.MethodOptions).Handler(optionsHandler)
 	}
-
-	c := cors.New(cors.Options{
-		AllowedOrigins: config.CORSAllowedOrigins(),
-		AllowedMethods: []string{http.MethodGet, http.MethodDelete, http.MethodPost, http.MethodPatch},
-		AllowedHeaders: []string{"Authorization", "Content-Type"},
-	})
-	s.Router.Use(c.Handler)
 }
