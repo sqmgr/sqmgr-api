@@ -476,6 +476,41 @@ func TestAnalyticsIntegration(t *testing.T) {
 			g.Expect(list.Pools).Should(gomega.HaveLen(1))
 			g.Expect(list.Pools[0].Token).Should(gomega.Equal(empty.Token()))
 
+			// Every sort key returns both pools in order, with and without a
+			// fill filter. The pool with members and claims is larger on every
+			// count except total squares.
+			tokens := func(l *PoolList) []string {
+				out := make([]string, 0, len(l.Pools))
+				for _, p := range l.Pools {
+					out = append(out, p.Token)
+				}
+				return out
+			}
+			allFill := 0.0
+			for _, minFill := range []*float64{nil, &allFill} {
+				for _, sortBy := range []string{"member_count", "total_squares", "claimed_squares", "fill_percent"} {
+					want := []string{empty.Token(), pool.Token()}
+					if sortBy == "total_squares" {
+						want = []string{pool.Token(), empty.Token()}
+					}
+					list, err = a.ListPools(ctx, PoolListFilter{OwnerEmail: *owner.Email, MinFillPercent: minFill, SortBy: sortBy, SortDir: "asc"})
+					g.Expect(err).Should(gomega.Succeed(), sortBy)
+					g.Expect(list.Total).Should(gomega.Equal(int64(2)), sortBy)
+					g.Expect(tokens(list)).Should(gomega.Equal(want), sortBy)
+
+					// The total covers every match, not just the page.
+					list, err = a.ListPools(ctx, PoolListFilter{OwnerEmail: *owner.Email, MinFillPercent: minFill, SortBy: sortBy, SortDir: "desc", Limit: 1})
+					g.Expect(err).Should(gomega.Succeed(), sortBy)
+					g.Expect(list.Total).Should(gomega.Equal(int64(2)), sortBy)
+					g.Expect(tokens(list)).Should(gomega.Equal(want[1:]), sortBy)
+				}
+				for _, sortBy := range []string{"created", "name", "grid_count", "unknown"} {
+					list, err = a.ListPools(ctx, PoolListFilter{OwnerEmail: *owner.Email, MinFillPercent: minFill, SortBy: sortBy})
+					g.Expect(err).Should(gomega.Succeed(), sortBy)
+					g.Expect(tokens(list)).Should(gomega.ConsistOf(pool.Token(), empty.Token()), sortBy)
+				}
+			}
+
 			list, err = a.ListPools(ctx, PoolListFilter{OwnerEmail: *owner.Email, GridType: GridTypeStd100, Created: recent, Limit: 1})
 			g.Expect(err).Should(gomega.Succeed())
 			g.Expect(list.Total).Should(gomega.Equal(int64(1)))

@@ -19,6 +19,7 @@ package model
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,4 +136,61 @@ func TestListPoolsSearchMatchesToken(t *testing.T) {
 	g.Expect(list.Pools).Should(gomega.BeEmpty())
 
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
+// Counting members, grids, and squares for every pool on the site takes seconds,
+// so ListPools must only do it for the requested page unless the sort or filter
+// depends on a count.
+func TestListPoolsOnlyCountsWhatItNeeds(t *testing.T) {
+	fill := 50.0
+	const (
+		members = "JOIN pools_users pu ON pu.pool_id = matching.id"
+		grids   = "JOIN grids g ON g.pool_id = matching.id"
+		squares = "JOIN pool_squares ps ON ps.pool_id = matching.id"
+	)
+
+	tests := []struct {
+		name   string
+		filter PoolListFilter
+		joins  []string
+	}{
+		{"default", PoolListFilter{}, nil},
+		{"unknown sort", PoolListFilter{SortBy: "nope"}, nil},
+		{"name", PoolListFilter{SortBy: "name"}, nil},
+		{"members", PoolListFilter{SortBy: "member_count"}, []string{members}},
+		{"grids", PoolListFilter{SortBy: "grid_count"}, []string{grids}},
+		{"claimed squares", PoolListFilter{SortBy: "claimed_squares"}, []string{squares}},
+		{"fill filter", PoolListFilter{MinFillPercent: &fill}, []string{squares}},
+		{"fill filter and sort", PoolListFilter{MaxFillPercent: &fill, SortBy: "fill_percent"}, []string{squares}},
+		{"fill filter sorted by members", PoolListFilter{MinFillPercent: &fill, SortBy: "member_count"}, []string{members, squares}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+
+			var query string
+			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(_, actual string) error {
+				query = actual
+				return nil
+			})))
+			g.Expect(err).ShouldNot(gomega.HaveOccurred())
+			defer db.Close()
+			mock.ExpectQuery("").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+			_, err = NewAnalytics(db).ListPools(context.Background(), tt.filter)
+			g.Expect(err).ShouldNot(gomega.HaveOccurred())
+
+			g.Expect(query).Should(gomega.ContainSubstring("WHERE p.id IN (SELECT id FROM page)"))
+			for _, join := range []string{members, grids, squares} {
+				want := 0
+				for _, j := range tt.joins {
+					if j == join {
+						want = 1
+					}
+				}
+				g.Expect(strings.Count(query, join)).Should(gomega.Equal(want), join)
+			}
+		})
+	}
 }
