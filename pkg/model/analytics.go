@@ -695,11 +695,15 @@ const (
 	MaxAnalyticsLimit     = 500
 )
 
-// poolStatsQuery selects AnalyticsPool columns for pools matching the WHERE
-// clause substituted for %s. Callers complete it with a FROM pool_fill clause
-// and may filter and sort by any of the aliased columns.
-const poolStatsQuery = `
-	WITH pool_stats AS (
+// poolStatsCTEs computes AnalyticsPool columns for pools matching the WHERE
+// clause substituted for %s. Callers prefix it with WITH and select
+// poolStatsColumns from pool_fill.
+//
+// PostgreSQL 11 always evaluates a CTE in full, so the counts run for every pool
+// the WHERE clause lets through, no matter how the outer query limits its rows.
+// Keep the clause narrow.
+const poolStatsCTEs = `
+	pool_stats AS (
 		SELECT
 			p.id,
 			p.token,
@@ -721,8 +725,10 @@ const poolStatsQuery = `
 	), pool_fill AS (
 		SELECT *, CASE WHEN total_squares > 0 THEN claimed_squares * 100.0 / total_squares ELSE 0 END AS fill_percent
 		FROM pool_stats
-	)
-	SELECT
+	)`
+
+// poolStatsColumns are the pool_fill columns read by scanAnalyticsPool.
+const poolStatsColumns = `
 		id, token, name, grid_type, number_set_config, archived, user_id, owner_email, owner_store, locks, created,
 		member_count, grid_count, total_squares, claimed_squares, fill_percent`
 
@@ -740,18 +746,61 @@ func scanAnalyticsPool(scan scanFunc, extra ...interface{}) (int64, *AnalyticsPo
 	return id, p, nil
 }
 
-var poolSortColumns = map[string]string{
-	"created":         "created",
-	"name":            "name",
-	"member_count":    "member_count",
-	"grid_count":      "grid_count",
-	"total_squares":   "total_squares",
-	"claimed_squares": "claimed_squares",
-	"fill_percent":    "fill_percent",
+// Joins that add per-pool counts to the matching CTE in ListPools. Each groups
+// the counted table once, which is far cheaper across many pools than a
+// correlated subquery per pool.
+const (
+	poolMemberCountJoin = `
+		LEFT JOIN (
+			SELECT pu.pool_id, COUNT(*) AS member_count
+			FROM matching
+			JOIN pools_users pu ON pu.pool_id = matching.id
+			GROUP BY pu.pool_id
+		) mc ON mc.pool_id = m.id`
+	poolGridCountJoin = `
+		LEFT JOIN (
+			SELECT g.pool_id, COUNT(*) AS grid_count
+			FROM matching
+			JOIN grids g ON g.pool_id = matching.id
+			WHERE g.state = 'active'
+			GROUP BY g.pool_id
+		) gc ON gc.pool_id = m.id`
+	poolSquareCountJoin = `
+		LEFT JOIN (
+			SELECT ps.pool_id, COUNT(*) AS total_squares, COUNT(*) FILTER (WHERE ps.state != 'unclaimed') AS claimed_squares
+			FROM matching
+			JOIN pool_squares ps ON ps.pool_id = matching.id
+			GROUP BY ps.pool_id
+		) sc ON sc.pool_id = m.id`
+)
+
+// poolFillPercentExpr matches pool_fill.fill_percent. A pool with no squares has
+// no row in the join, so its fill is zero.
+const poolFillPercentExpr = "COALESCE(sc.claimed_squares * 100.0 / sc.total_squares, 0)"
+
+// poolSort is a sort key for ListPools: the expression to sort by and the join
+// that provides it, if any.
+type poolSort struct {
+	expr string
+	join string
+}
+
+var poolSorts = map[string]poolSort{
+	"created":         {expr: "m.created"},
+	"name":            {expr: "m.name"},
+	"member_count":    {expr: "COALESCE(mc.member_count, 0)", join: poolMemberCountJoin},
+	"grid_count":      {expr: "COALESCE(gc.grid_count, 0)", join: poolGridCountJoin},
+	"total_squares":   {expr: "COALESCE(sc.total_squares, 0)", join: poolSquareCountJoin},
+	"claimed_squares": {expr: "COALESCE(sc.claimed_squares, 0)", join: poolSquareCountJoin},
+	"fill_percent":    {expr: poolFillPercentExpr, join: poolSquareCountJoin},
 }
 
 // ListPools returns a page of pools matching the filter, newest first by
 // default.
+//
+// The page of pool IDs is chosen first and the full stats are computed only for
+// those pools. Counts across every matching pool are needed only when sorting or
+// filtering by one.
 func (a *Analytics) ListPools(ctx context.Context, f PoolListFilter) (*PoolList, error) {
 	var args queryArgs
 	conds := f.Created.conditions("p.created", &args)
@@ -770,17 +819,22 @@ func (a *Analytics) ListPools(ctx context.Context, f PoolListFilter) (*PoolList,
 
 	var outer []string
 	if f.MinFillPercent != nil {
-		outer = append(outer, "fill_percent >= "+args.add(*f.MinFillPercent))
+		outer = append(outer, poolFillPercentExpr+" >= "+args.add(*f.MinFillPercent))
 	}
 	if f.MaxFillPercent != nil {
-		outer = append(outer, "fill_percent <= "+args.add(*f.MaxFillPercent))
+		outer = append(outer, poolFillPercentExpr+" <= "+args.add(*f.MaxFillPercent))
 	}
 
-	orderColumn := "created"
-	if col, ok := poolSortColumns[f.SortBy]; ok {
-		orderColumn = col
+	sortKey, ok := poolSorts[f.SortBy]
+	if !ok {
+		sortKey = poolSorts["created"]
 	}
-	orderDir := sortDirection(f.SortDir, "DESC")
+	orderBy := sortKey.expr + " " + sortDirection(f.SortDir, "DESC") + ", m.id DESC"
+
+	joins := sortKey.join
+	if len(outer) > 0 && sortKey.join != poolSquareCountJoin {
+		joins += poolSquareCountJoin
+	}
 
 	limit := clampLimit(f.Limit, DefaultAnalyticsLimit, MaxAnalyticsLimit)
 	offset := f.Offset
@@ -788,10 +842,21 @@ func (a *Analytics) ListPools(ctx context.Context, f PoolListFilter) (*PoolList,
 		offset = 0
 	}
 
-	query := fmt.Sprintf(poolStatsQuery, whereClause(conds)) + `, COUNT(*) OVER() AS total
-	FROM pool_fill` + whereClause(outer) + `
-	ORDER BY ` + orderColumn + ` ` + orderDir + `, id DESC
-	OFFSET ` + args.add(offset) + ` LIMIT ` + args.add(limit)
+	query := `
+	WITH matching AS (
+		SELECT p.id, p.name, p.created
+		FROM pools p
+		LEFT JOIN users u ON u.id = p.user_id` + whereClause(conds) + `
+	), page AS (
+		SELECT m.id, ROW_NUMBER() OVER (ORDER BY ` + orderBy + `) AS position, COUNT(*) OVER () AS total
+		FROM matching m` + joins + whereClause(outer) + `
+		ORDER BY position
+		OFFSET ` + args.add(offset) + ` LIMIT ` + args.add(limit) + `
+	),` + fmt.Sprintf(poolStatsCTEs, " WHERE p.id IN (SELECT id FROM page)") + `
+	SELECT` + poolStatsColumns + `, page.total
+	FROM pool_fill
+	JOIN page USING (id)
+	ORDER BY page.position`
 
 	rows, err := a.q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -853,7 +918,8 @@ type PoolDetails struct {
 
 // PoolDetails returns details for the pool with the given token.
 func (a *Analytics) PoolDetails(ctx context.Context, token string) (*PoolDetails, error) {
-	query := fmt.Sprintf(poolStatsQuery, " WHERE p.token = $1") + `
+	query := "WITH" + fmt.Sprintf(poolStatsCTEs, " WHERE p.token = $1") + `
+	SELECT` + poolStatsColumns + `
 	FROM pool_fill`
 	id, pool, err := scanAnalyticsPool(a.q.QueryRowContext(ctx, query, token).Scan)
 	if err != nil {
