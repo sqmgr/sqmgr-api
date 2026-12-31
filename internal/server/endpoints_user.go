@@ -145,8 +145,8 @@ func (s *Server) getUserIDPoolMembershipEndpoint() http.HandlerFunc {
 	const maxPerPage = 50
 
 	type resp struct {
-		Pools []*model.PoolJSON `json:"pools"`
-		Total int64             `json:"total"`
+		Pools []*model.PoolSummaryJSON `json:"pools"`
+		Total int64                    `json:"total"`
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -210,9 +210,15 @@ func (s *Server) getUserIDPoolMembershipEndpoint() http.HandlerFunc {
 			return
 		}
 
-		poolsJSON := make([]*model.PoolJSON, len(pools))
-		for i, p := range pools {
-			poolsJSON[i] = p.JSON()
+		summaries, err := s.model.PoolSummaries(r.Context(), pools)
+		if err != nil {
+			s.writeErrorResponse(w, http.StatusInternalServerError, err)
+			return
+		}
+
+		poolsJSON := make([]*model.PoolSummaryJSON, len(summaries))
+		for i, summary := range summaries {
+			poolsJSON[i] = summary.JSON()
 		}
 
 		respObj := resp{

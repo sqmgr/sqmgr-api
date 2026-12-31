@@ -20,6 +20,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -459,6 +460,14 @@ func poolMembershipRows() *sqlmock.Rows {
 	}).AddRow(int64(1), "tok-1", int64(123), "Super Bowl Squares", "std100", "standard", "hash", true, false, nil, now, now, int64(0), false)
 }
 
+// expectPoolSummaries expects the summary of the pool in poolMembershipRows
+func expectPoolSummaries(mock sqlmock.Sqlmock) *sqlmock.ExpectedQuery {
+	return mock.ExpectQuery("SELECT p.id, \\(SELECT COUNT\\(\\*\\) FROM pool_squares .+ FROM UNNEST").
+		WithArgs("{1}", sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "claimed", "label", "home_team_name", "away_team_name", "event_date", "is_over"}).
+			AddRow(int64(1), 62, nil, "Dolphins", "Bills", time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC), false))
+}
+
 func TestGetUserIDPoolMembershipEndpoint_OwnWithSearch(t *testing.T) {
 	g := gomega.NewWithT(t)
 	s, mock := setupTestServerForPoolMembership(t)
@@ -472,6 +481,8 @@ func TestGetUserIDPoolMembershipEndpoint_OwnWithSearch(t *testing.T) {
 		WithArgs(int64(123), "%super%").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
+	expectPoolSummaries(mock)
+
 	req := httptest.NewRequest(http.MethodGet, "/user/123/pool/own?search=%20super%20", nil)
 	rec := httptest.NewRecorder()
 	ctx := context.WithValue(req.Context(), ctxUserIDKey, int64(123))
@@ -482,7 +493,14 @@ func TestGetUserIDPoolMembershipEndpoint_OwnWithSearch(t *testing.T) {
 
 	var result struct {
 		Pools []struct {
-			Name string `json:"name"`
+			Name           string `json:"name"`
+			State          string `json:"state"`
+			ClaimedSquares int    `json:"claimedSquares"`
+			TotalSquares   int    `json:"totalSquares"`
+			Game           struct {
+				Name      string    `json:"name"`
+				EventDate time.Time `json:"eventDate"`
+			} `json:"game"`
 		} `json:"pools"`
 		Total int64 `json:"total"`
 	}
@@ -490,6 +508,11 @@ func TestGetUserIDPoolMembershipEndpoint_OwnWithSearch(t *testing.T) {
 	g.Expect(result.Total).Should(gomega.Equal(int64(1)))
 	g.Expect(result.Pools).Should(gomega.HaveLen(1))
 	g.Expect(result.Pools[0].Name).Should(gomega.Equal("Super Bowl Squares"))
+	g.Expect(result.Pools[0].State).Should(gomega.Equal("open"))
+	g.Expect(result.Pools[0].ClaimedSquares).Should(gomega.Equal(62))
+	g.Expect(result.Pools[0].TotalSquares).Should(gomega.Equal(100))
+	g.Expect(result.Pools[0].Game.Name).Should(gomega.Equal("Bills vs. Dolphins"))
+	g.Expect(result.Pools[0].Game.EventDate).Should(gomega.Equal(time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC)))
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 }
 
@@ -504,6 +527,8 @@ func TestGetUserIDPoolMembershipEndpoint_OwnIncludeArchivedWithSearch(t *testing
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND pools.name ILIKE \\$2").
 		WithArgs(int64(123), "%bowl%").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(11))
+
+	expectPoolSummaries(mock)
 
 	req := httptest.NewRequest(http.MethodGet, "/user/123/pool/own?search=bowl&includeArchived=true&offset=10", nil)
 	rec := httptest.NewRecorder()
@@ -528,6 +553,8 @@ func TestGetUserIDPoolMembershipEndpoint_OwnWithoutSearch(t *testing.T) {
 		WithArgs(int64(123)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
+	expectPoolSummaries(mock)
+
 	req := httptest.NewRequest(http.MethodGet, "/user/123/pool/own?search=%20%20", nil)
 	rec := httptest.NewRecorder()
 	ctx := context.WithValue(req.Context(), ctxUserIDKey, int64(123))
@@ -549,6 +576,8 @@ func TestGetUserIDPoolMembershipEndpoint_BelongWithSearch(t *testing.T) {
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools LEFT JOIN pools_users ON pools.id = pools_users.pool_id WHERE pools_users.user_id = \\$1 AND pools.name ILIKE \\$2").
 		WithArgs(int64(123), "%squares%").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+	expectPoolSummaries(mock)
 
 	req := httptest.NewRequest(http.MethodGet, "/user/123/pool/belong?search=squares", nil)
 	rec := httptest.NewRecorder()
@@ -577,6 +606,8 @@ func TestGetUserIDPoolMembershipEndpoint_BelongWithoutSearch(t *testing.T) {
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools LEFT JOIN pools_users ON pools.id = pools_users.pool_id WHERE pools_users.user_id = \\$1$").
 		WithArgs(int64(123)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+	expectPoolSummaries(mock)
 
 	req := httptest.NewRequest(http.MethodGet, "/user/123/pool/belong", nil)
 	rec := httptest.NewRecorder()
@@ -617,6 +648,8 @@ func TestGetUserIDPoolMembershipEndpoint_ArchivedFilter(t *testing.T) {
 				WithArgs(int64(123)).
 				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
+			expectPoolSummaries(mock)
+
 			req := httptest.NewRequest(http.MethodGet, "/user/123/pool/"+test.target, nil)
 			rec := httptest.NewRecorder()
 			ctx := context.WithValue(req.Context(), ctxUserIDKey, int64(123))
@@ -627,6 +660,25 @@ func TestGetUserIDPoolMembershipEndpoint_ArchivedFilter(t *testing.T) {
 			g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 		})
 	}
+}
+
+func TestGetUserIDPoolMembershipEndpoint_SummariesError(t *testing.T) {
+	g := gomega.NewWithT(t)
+	s, mock := setupTestServerForPoolMembership(t)
+
+	mock.ExpectQuery("SELECT .+ FROM pools").WillReturnRows(poolMembershipRows())
+	mock.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery("UNNEST").WillReturnError(errors.New("boom"))
+
+	req := httptest.NewRequest(http.MethodGet, "/user/123/pool/own", nil)
+	rec := httptest.NewRecorder()
+	ctx := context.WithValue(req.Context(), ctxUserIDKey, int64(123))
+
+	s.Router.ServeHTTP(rec, req.WithContext(ctx))
+
+	g.Expect(rec.Code).Should(gomega.Equal(http.StatusInternalServerError))
+	g.Expect(rec.Body.String()).ShouldNot(gomega.ContainSubstring("boom"))
+	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 }
 
 func TestGetUserIDPoolMembershipEndpoint_InvalidArchived(t *testing.T) {

@@ -515,7 +515,12 @@ func (e *SportsEvent) IsPlayoffGame() bool {
 //
 // SyncGridsFromEvent does the same conversion in SQL.
 func (e *SportsEvent) CalendarDate() time.Time {
-	year, month, day := e.EventDate.In(locationNewYork).Date()
+	return calendarDate(e.EventDate)
+}
+
+// calendarDate returns the Eastern calendar date of t, at midnight UTC
+func calendarDate(t time.Time) time.Time {
+	year, month, day := t.In(locationNewYork).Date()
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
