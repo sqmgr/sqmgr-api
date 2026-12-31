@@ -86,10 +86,15 @@ func (s *Server) getUserSelfEndpoint() http.HandlerFunc {
 
 func (s *Server) getUserSelfStatsEndpoint() http.HandlerFunc {
 	type response struct {
-		PoolsCreated  int64 `json:"poolsCreated"`
-		PoolsJoined   int64 `json:"poolsJoined"`
+		PoolsCreated int64 `json:"poolsCreated"`
+		PoolsJoined  int64 `json:"poolsJoined"`
+
+		// ActivePools and ArchivedPools only count pools the user created
 		ActivePools   int64 `json:"activePools"`
 		ArchivedPools int64 `json:"archivedPools"`
+
+		ActivePoolsJoined   int64 `json:"activePoolsJoined"`
+		ArchivedPoolsJoined int64 `json:"archivedPoolsJoined"`
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -99,19 +104,25 @@ func (s *Server) getUserSelfStatsEndpoint() http.HandlerFunc {
 			return
 		}
 
-		poolsCreatedTotal, err := s.model.PoolsOwnedByUserIDCount(r.Context(), user.ID, true, "")
+		poolsCreatedTotal, err := s.model.PoolsOwnedByUserIDCount(r.Context(), user.ID, model.PoolStatusAll, "")
 		if err != nil {
 			s.writeErrorResponse(w, http.StatusInternalServerError, err)
 			return
 		}
 
-		poolsCreatedActive, err := s.model.PoolsOwnedByUserIDCount(r.Context(), user.ID, false, "")
+		poolsCreatedActive, err := s.model.PoolsOwnedByUserIDCount(r.Context(), user.ID, model.PoolStatusActive, "")
 		if err != nil {
 			s.writeErrorResponse(w, http.StatusInternalServerError, err)
 			return
 		}
 
-		poolsJoined, err := s.model.PoolsJoinedByUserIDCount(r.Context(), user.ID, "")
+		poolsJoined, err := s.model.PoolsJoinedByUserIDCount(r.Context(), user.ID, model.PoolStatusAll, "")
+		if err != nil {
+			s.writeErrorResponse(w, http.StatusInternalServerError, err)
+			return
+		}
+
+		poolsJoinedActive, err := s.model.PoolsJoinedByUserIDCount(r.Context(), user.ID, model.PoolStatusActive, "")
 		if err != nil {
 			s.writeErrorResponse(w, http.StatusInternalServerError, err)
 			return
@@ -122,6 +133,9 @@ func (s *Server) getUserSelfStatsEndpoint() http.HandlerFunc {
 			PoolsJoined:   poolsJoined,
 			ActivePools:   poolsCreatedActive,
 			ArchivedPools: poolsCreatedTotal - poolsCreatedActive,
+
+			ActivePoolsJoined:   poolsJoinedActive,
+			ArchivedPoolsJoined: poolsJoined - poolsJoinedActive,
 		})
 	}
 }
@@ -158,31 +172,39 @@ func (s *Server) getUserIDPoolMembershipEndpoint() http.HandlerFunc {
 			return
 		}
 
-		includeArchived := r.FormValue("includeArchived") == "true"
+		archived, ok := s.queryOptionalBool(w, r, "archived")
+		if !ok {
+			return
+		}
 		search := strings.TrimSpace(r.FormValue("search"))
 
-		var getPools func(context.Context, int64, bool, string, int64, int) ([]*model.Pool, error)
-		var getPoolsCount func(context.Context, int64, bool, string) (int64, error)
+		getPools := s.model.PoolsJoinedByUserID
+		getPoolsCount := s.model.PoolsJoinedByUserIDCount
+		status := model.PoolStatusAll
 		if membership == "own" {
 			getPools = s.model.PoolsOwnedByUserID
 			getPoolsCount = s.model.PoolsOwnedByUserIDCount
-		} else {
-			getPools = func(ctx context.Context, userID int64, includeArchived bool, search string, offset int64, limit int) ([]*model.Pool, error) {
-				return s.model.PoolsJoinedByUserID(ctx, userID, search, offset, limit)
-			}
 
-			getPoolsCount = func(ctx context.Context, userID int64, includeArchived bool, search string) (int64, error) {
-				return s.model.PoolsJoinedByUserIDCount(ctx, userID, search)
+			// without "archived", owned pools leave out archived ones unless asked to include them
+			if r.FormValue("includeArchived") != "true" {
+				status = model.PoolStatusActive
 			}
 		}
 
-		pools, err := getPools(r.Context(), userID, includeArchived, search, offset, limit)
+		if archived != nil {
+			status = model.PoolStatusActive
+			if *archived {
+				status = model.PoolStatusArchived
+			}
+		}
+
+		pools, err := getPools(r.Context(), userID, status, search, offset, limit)
 		if err != nil {
 			s.writeJSONResponse(w, http.StatusInternalServerError, err)
 			return
 		}
 
-		total, err := getPoolsCount(r.Context(), userID, includeArchived, search)
+		total, err := getPoolsCount(r.Context(), userID, status, search)
 		if err != nil {
 			s.writeJSONResponse(w, http.StatusInternalServerError, err)
 			return
@@ -292,7 +314,7 @@ func (s *Server) postUserIDGuestJWT() http.HandlerFunc {
 			return
 		}
 
-		pools, err := s.model.PoolsJoinedByUserID(r.Context(), guestUser.ID, "", 0, 25)
+		pools, err := s.model.PoolsJoinedByUserID(r.Context(), guestUser.ID, model.PoolStatusAll, "", 0, 25)
 		if err != nil {
 			s.writeJSONResponse(w, http.StatusInternalServerError, err)
 			return

@@ -157,24 +157,24 @@ func TestGridCollections(t *testing.T) {
 	user2, err := m.GetUser(context.Background(), IssuerSqMGR, randString())
 	g.Expect(err).Should(gomega.Succeed())
 
-	collection, err := m.PoolsJoinedByUserID(context.Background(), user.ID, "", 0, 10)
+	collection, err := m.PoolsJoinedByUserID(context.Background(), user.ID, PoolStatusAll, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(len(collection)).Should(gomega.Equal(0))
 
-	collection, err = m.PoolsJoinedByUserID(context.Background(), user2.ID, "", 0, 10)
+	collection, err = m.PoolsJoinedByUserID(context.Background(), user2.ID, PoolStatusAll, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(len(collection)).Should(gomega.Equal(0))
 
 	g.Expect(user2.JoinPool(context.Background(), pool)).Should(gomega.Succeed())
-	collection, err = m.PoolsJoinedByUserID(context.Background(), user2.ID, "", 0, 10)
+	collection, err = m.PoolsJoinedByUserID(context.Background(), user2.ID, PoolStatusAll, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(len(collection)).Should(gomega.Equal(1))
 
-	collection, err = m.PoolsOwnedByUserID(context.Background(), user.ID, false, "", 0, 10)
+	collection, err = m.PoolsOwnedByUserID(context.Background(), user.ID, PoolStatusActive, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(len(collection)).Should(gomega.Equal(1))
 
-	collection, err = m.PoolsOwnedByUserID(context.Background(), user2.ID, false, "", 0, 10)
+	collection, err = m.PoolsOwnedByUserID(context.Background(), user2.ID, PoolStatusActive, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(len(collection)).Should(gomega.Equal(0))
 }
@@ -202,19 +202,19 @@ func TestGridCollectionPagination(t *testing.T) {
 		}
 	}
 
-	count, err := m.PoolsOwnedByUserIDCount(context.Background(), user1.ID, false, "")
+	count, err := m.PoolsOwnedByUserIDCount(context.Background(), user1.ID, PoolStatusActive, "")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(30)))
 
-	count, err = m.PoolsOwnedByUserIDCount(context.Background(), user2.ID, false, "")
+	count, err = m.PoolsOwnedByUserIDCount(context.Background(), user2.ID, PoolStatusActive, "")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(0)))
 
-	count, err = m.PoolsJoinedByUserIDCount(context.Background(), user1.ID, "")
+	count, err = m.PoolsJoinedByUserIDCount(context.Background(), user1.ID, PoolStatusAll, "")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(0)))
 
-	count, err = m.PoolsJoinedByUserIDCount(context.Background(), user2.ID, "")
+	count, err = m.PoolsJoinedByUserIDCount(context.Background(), user2.ID, PoolStatusAll, "")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(20)))
 
@@ -359,11 +359,11 @@ func TestArchiving(t *testing.T) {
 		g.Expect(pool).ShouldNot(gomega.BeNil())
 	}
 
-	pools, err := user.PoolsOwnedByUserID(context.Background(), user.ID, false, "", 0, 10)
+	pools, err := user.PoolsOwnedByUserID(context.Background(), user.ID, PoolStatusActive, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(len(pools)).Should(gomega.Equal(3))
 
-	count, err := user.PoolsOwnedByUserIDCount(context.Background(), user.ID, false, "")
+	count, err := user.PoolsOwnedByUserIDCount(context.Background(), user.ID, PoolStatusActive, "")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(3)))
 
@@ -374,21 +374,21 @@ func TestArchiving(t *testing.T) {
 
 	//
 
-	pools, err = user.PoolsOwnedByUserID(context.Background(), user.ID, false, "", 0, 10)
+	pools, err = user.PoolsOwnedByUserID(context.Background(), user.ID, PoolStatusActive, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(len(pools)).Should(gomega.Equal(2))
 
-	count, err = user.PoolsOwnedByUserIDCount(context.Background(), user.ID, false, "")
+	count, err = user.PoolsOwnedByUserIDCount(context.Background(), user.ID, PoolStatusActive, "")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(2)))
 
 	//
 
-	pools, err = user.PoolsOwnedByUserID(context.Background(), user.ID, true, "", 0, 10)
+	pools, err = user.PoolsOwnedByUserID(context.Background(), user.ID, PoolStatusAll, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(len(pools)).Should(gomega.Equal(3))
 
-	count, err = user.PoolsOwnedByUserIDCount(context.Background(), user.ID, true, "")
+	count, err = user.PoolsOwnedByUserIDCount(context.Background(), user.ID, PoolStatusAll, "")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(3)))
 }
@@ -664,77 +664,105 @@ func TestPoolCollectionsSearch(t *testing.T) {
 	}
 
 	// archive one of the matching pools so the archived filter can be checked alongside search
-	owned, err := m.PoolsOwnedByUserID(context.Background(), owner.ID, false, "super sunday "+marker, 0, 10)
+	owned, err := m.PoolsOwnedByUserID(context.Background(), owner.ID, PoolStatusActive, "super sunday "+marker, 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(owned).Should(gomega.HaveLen(1))
 	owned[0].SetArchived(true)
 	g.Expect(owned[0].Save(context.Background())).Should(gomega.Succeed())
 
 	// owned: empty search returns everything
-	owned, err = m.PoolsOwnedByUserID(context.Background(), owner.ID, true, "", 0, 10)
+	owned, err = m.PoolsOwnedByUserID(context.Background(), owner.ID, PoolStatusAll, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(owned).Should(gomega.HaveLen(3))
 
-	count, err := m.PoolsOwnedByUserIDCount(context.Background(), owner.ID, true, "")
+	count, err := m.PoolsOwnedByUserIDCount(context.Background(), owner.ID, PoolStatusAll, "")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(3)))
 
 	// owned: search is a case-insensitive substring match
-	owned, err = m.PoolsOwnedByUserID(context.Background(), owner.ID, true, "sUpEr", 0, 10)
+	owned, err = m.PoolsOwnedByUserID(context.Background(), owner.ID, PoolStatusAll, "sUpEr", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(owned).Should(gomega.HaveLen(2))
 	for _, p := range owned {
 		g.Expect(strings.ToLower(p.Name())).Should(gomega.ContainSubstring("super"))
 	}
 
-	count, err = m.PoolsOwnedByUserIDCount(context.Background(), owner.ID, true, "sUpEr")
+	count, err = m.PoolsOwnedByUserIDCount(context.Background(), owner.ID, PoolStatusAll, "sUpEr")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(2)))
 
 	// owned: search combines with the archived filter
-	owned, err = m.PoolsOwnedByUserID(context.Background(), owner.ID, false, "super", 0, 10)
+	owned, err = m.PoolsOwnedByUserID(context.Background(), owner.ID, PoolStatusActive, "super", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(owned).Should(gomega.HaveLen(1))
 	g.Expect(owned[0].Name()).Should(gomega.Equal("Super Bowl " + marker))
 
-	count, err = m.PoolsOwnedByUserIDCount(context.Background(), owner.ID, false, "super")
+	count, err = m.PoolsOwnedByUserIDCount(context.Background(), owner.ID, PoolStatusActive, "super")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(1)))
 
 	// owned: no match
-	owned, err = m.PoolsOwnedByUserID(context.Background(), owner.ID, true, "no-such-pool-"+marker, 0, 10)
+	owned, err = m.PoolsOwnedByUserID(context.Background(), owner.ID, PoolStatusAll, "no-such-pool-"+marker, 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(owned).Should(gomega.BeEmpty())
 
-	count, err = m.PoolsOwnedByUserIDCount(context.Background(), owner.ID, true, "no-such-pool-"+marker)
+	count, err = m.PoolsOwnedByUserIDCount(context.Background(), owner.ID, PoolStatusAll, "no-such-pool-"+marker)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(0)))
 
 	// joined: empty search returns everything
-	joined, err := m.PoolsJoinedByUserID(context.Background(), member.ID, "", 0, 10)
+	joined, err := m.PoolsJoinedByUserID(context.Background(), member.ID, PoolStatusAll, "", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(joined).Should(gomega.HaveLen(3))
 
-	count, err = m.PoolsJoinedByUserIDCount(context.Background(), member.ID, "")
+	count, err = m.PoolsJoinedByUserIDCount(context.Background(), member.ID, PoolStatusAll, "")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(3)))
 
 	// joined: case-insensitive substring match
-	joined, err = m.PoolsJoinedByUserID(context.Background(), member.ID, "PLAYOFF", 0, 10)
+	joined, err = m.PoolsJoinedByUserID(context.Background(), member.ID, PoolStatusAll, "PLAYOFF", 0, 10)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(joined).Should(gomega.HaveLen(1))
 	g.Expect(joined[0].Name()).Should(gomega.Equal("Playoff Party " + marker))
 
-	count, err = m.PoolsJoinedByUserIDCount(context.Background(), member.ID, "PLAYOFF")
+	count, err = m.PoolsJoinedByUserIDCount(context.Background(), member.ID, PoolStatusAll, "PLAYOFF")
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(1)))
 
+	// owned and joined: each status only returns its own pools
+	for status, want := range map[PoolStatus][]string{
+		PoolStatusAll:      {"Playoff Party " + marker, "SUPER Sunday " + marker, "Super Bowl " + marker},
+		PoolStatusActive:   {"Playoff Party " + marker, "Super Bowl " + marker},
+		PoolStatusArchived: {"SUPER Sunday " + marker},
+	} {
+		owned, err = m.PoolsOwnedByUserID(context.Background(), owner.ID, status, marker, 0, 10)
+		g.Expect(err).Should(gomega.Succeed())
+		joined, err = m.PoolsJoinedByUserID(context.Background(), member.ID, status, marker, 0, 10)
+		g.Expect(err).Should(gomega.Succeed())
+
+		for _, pools := range [][]*Pool{owned, joined} {
+			got := make([]string, len(pools))
+			for i, p := range pools {
+				got[i] = p.Name()
+			}
+			g.Expect(got).Should(gomega.Equal(want))
+		}
+
+		count, err = m.PoolsOwnedByUserIDCount(context.Background(), owner.ID, status, marker)
+		g.Expect(err).Should(gomega.Succeed())
+		g.Expect(count).Should(gomega.Equal(int64(len(want))))
+
+		count, err = m.PoolsJoinedByUserIDCount(context.Background(), member.ID, status, marker)
+		g.Expect(err).Should(gomega.Succeed())
+		g.Expect(count).Should(gomega.Equal(int64(len(want))))
+	}
+
 	// joined: pagination still applies with a search
-	joined, err = m.PoolsJoinedByUserID(context.Background(), member.ID, marker, 1, 1)
+	joined, err = m.PoolsJoinedByUserID(context.Background(), member.ID, PoolStatusAll, marker, 1, 1)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(joined).Should(gomega.HaveLen(1))
 
-	count, err = m.PoolsJoinedByUserIDCount(context.Background(), member.ID, marker)
+	count, err = m.PoolsJoinedByUserIDCount(context.Background(), member.ID, PoolStatusAll, marker)
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(count).Should(gomega.Equal(int64(3)))
 }

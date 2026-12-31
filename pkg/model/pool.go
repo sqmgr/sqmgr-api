@@ -277,9 +277,33 @@ func poolNameFilter(search string, args []interface{}) (string, []interface{}) {
 	return fmt.Sprintf(" AND pools.name ILIKE $%d", len(args)), args
 }
 
-// PoolsJoinedByUserID will return a collection of pools that the user joined. If search
-// is not empty, only pools whose name contains it (case-insensitive) are returned.
-func (m *Model) PoolsJoinedByUserID(ctx context.Context, userID int64, search string, offset int64, limit int) ([]*Pool, error) {
+// PoolStatus selects pools by whether they have been archived
+type PoolStatus int
+
+const (
+	// PoolStatusAll selects both active and archived pools
+	PoolStatusAll PoolStatus = iota
+	// PoolStatusActive selects only pools that are not archived
+	PoolStatusActive
+	// PoolStatusArchived selects only archived pools
+	PoolStatusArchived
+)
+
+// filter returns a SQL fragment that restricts pools to those with the status
+func (s PoolStatus) filter() string {
+	switch s {
+	case PoolStatusActive:
+		return " AND pools.archived = 'f'"
+	case PoolStatusArchived:
+		return " AND pools.archived = 't'"
+	default:
+		return ""
+	}
+}
+
+// PoolsJoinedByUserID will return a collection of pools with the given status that the user joined.
+// If search is not empty, only pools whose name contains it (case-insensitive) are returned.
+func (m *Model) PoolsJoinedByUserID(ctx context.Context, userID int64, status PoolStatus, search string, offset int64, limit int) ([]*Pool, error) {
 	const baseQuery = `
 		SELECT ` + poolColumns + `
 		FROM pools
@@ -290,14 +314,14 @@ func (m *Model) PoolsJoinedByUserID(ctx context.Context, userID int64, search st
 		LIMIT $3`
 
 	filter, args := poolNameFilter(search, []interface{}{userID, offset, limit})
-	query := fmt.Sprintf(baseQuery, filter)
+	query := fmt.Sprintf(baseQuery, status.filter()+filter)
 
 	return m.poolsByRows(m.DB.QueryContext(ctx, query, args...))
 }
 
-// PoolsJoinedByUserIDCount will return a how many pools the user joined. If search
-// is not empty, only pools whose name contains it (case-insensitive) are counted.
-func (m *Model) PoolsJoinedByUserIDCount(ctx context.Context, userID int64, search string) (int64, error) {
+// PoolsJoinedByUserIDCount will return how many pools with the given status the user joined.
+// If search is not empty, only pools whose name contains it (case-insensitive) are counted.
+func (m *Model) PoolsJoinedByUserIDCount(ctx context.Context, userID int64, status PoolStatus, search string) (int64, error) {
 	query := `
 		SELECT COUNT(*)
 		FROM pools
@@ -305,14 +329,14 @@ func (m *Model) PoolsJoinedByUserIDCount(ctx context.Context, userID int64, sear
 		WHERE pools_users.user_id = $1`
 
 	filter, args := poolNameFilter(search, []interface{}{userID})
-	query += filter
+	query += status.filter() + filter
 
 	return m.poolsCount(m.DB.QueryRowContext(ctx, query, args...))
 }
 
-// PoolsOwnedByUserID will return a collection of pools that were created by the user. If
-// search is not empty, only pools whose name contains it (case-insensitive) are returned.
-func (m *Model) PoolsOwnedByUserID(ctx context.Context, userID int64, includeArchived bool, search string, offset int64, limit int) ([]*Pool, error) {
+// PoolsOwnedByUserID will return a collection of pools with the given status that were created by
+// the user. If search is not empty, only pools whose name contains it (case-insensitive) are returned.
+func (m *Model) PoolsOwnedByUserID(ctx context.Context, userID int64, status PoolStatus, search string, offset int64, limit int) ([]*Pool, error) {
 	const baseQuery = `
 		SELECT ` + poolColumns + `
 		FROM pools
@@ -321,31 +345,22 @@ func (m *Model) PoolsOwnedByUserID(ctx context.Context, userID int64, includeArc
 		OFFSET $2
 		LIMIT $3`
 
-	conditions := ""
-	if !includeArchived {
-		conditions = " AND archived = 'f'"
-	}
-
 	filter, args := poolNameFilter(search, []interface{}{userID, offset, limit})
-	query := fmt.Sprintf(baseQuery, conditions+filter)
+	query := fmt.Sprintf(baseQuery, status.filter()+filter)
 
 	return m.poolsByRows(m.DB.QueryContext(ctx, query, args...))
 }
 
-// PoolsOwnedByUserIDCount will return how many pools were created by the user. If search
-// is not empty, only pools whose name contains it (case-insensitive) are counted.
-func (m *Model) PoolsOwnedByUserIDCount(ctx context.Context, userID int64, includeArchived bool, search string) (int64, error) {
+// PoolsOwnedByUserIDCount will return how many pools with the given status were created by the user.
+// If search is not empty, only pools whose name contains it (case-insensitive) are counted.
+func (m *Model) PoolsOwnedByUserIDCount(ctx context.Context, userID int64, status PoolStatus, search string) (int64, error) {
 	query := `
 		SELECT COUNT(*)
 		FROM pools
 		WHERE user_id = $1`
 
-	if !includeArchived {
-		query += " AND archived = 'f'"
-	}
-
 	filter, args := poolNameFilter(search, []interface{}{userID})
-	query += filter
+	query += status.filter() + filter
 
 	return m.poolsCount(m.DB.QueryRowContext(ctx, query, args...))
 }

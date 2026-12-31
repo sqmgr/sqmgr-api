@@ -298,20 +298,24 @@ func TestGetUserSelfStatsEndpoint_ReturnsStats(t *testing.T) {
 		Store: model.UserStoreAuth0,
 	}
 
-	// Mock PoolsOwnedByUserIDCount with includeArchived=true (total)
+	// Mock PoolsOwnedByUserIDCount for all pools
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1").
 		WithArgs(int64(123)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(5))
 
-	// Mock PoolsOwnedByUserIDCount with includeArchived=false (active only)
-	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND archived = 'f'").
+	// Mock PoolsOwnedByUserIDCount for active pools
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND pools.archived = 'f'").
 		WithArgs(int64(123)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
 
-	// Mock PoolsJoinedByUserIDCount
+	// Mock PoolsJoinedByUserIDCount for all pools, then active pools
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools LEFT JOIN pools_users").
 		WithArgs(int64(123)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(7))
+
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools LEFT JOIN pools_users .+ AND pools.archived = 'f'").
+		WithArgs(int64(123)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(4))
 
 	req := httptest.NewRequest(http.MethodGet, "/user/self/stats", nil)
 	rec := httptest.NewRecorder()
@@ -330,6 +334,8 @@ func TestGetUserSelfStatsEndpoint_ReturnsStats(t *testing.T) {
 	g.Expect(result["poolsJoined"]).Should(gomega.Equal(int64(7)))
 	g.Expect(result["activePools"]).Should(gomega.Equal(int64(3)))
 	g.Expect(result["archivedPools"]).Should(gomega.Equal(int64(2))) // 5 - 3 = 2
+	g.Expect(result["activePoolsJoined"]).Should(gomega.Equal(int64(4)))
+	g.Expect(result["archivedPoolsJoined"]).Should(gomega.Equal(int64(3))) // 7 - 4 = 3
 
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 }
@@ -348,11 +354,15 @@ func TestGetUserSelfStatsEndpoint_ZeroStats(t *testing.T) {
 		WithArgs(int64(456)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 
-	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND archived = 'f'").
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND pools.archived = 'f'").
 		WithArgs(int64(456)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools LEFT JOIN pools_users").
+		WithArgs(int64(456)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools LEFT JOIN pools_users .+ AND pools.archived = 'f'").
 		WithArgs(int64(456)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 
@@ -391,11 +401,15 @@ func TestGetUserSelfStatsEndpoint_AllPoolsArchived(t *testing.T) {
 		WithArgs(int64(789)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
 
-	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND archived = 'f'").
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND pools.archived = 'f'").
 		WithArgs(int64(789)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools LEFT JOIN pools_users").
+		WithArgs(int64(789)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools LEFT JOIN pools_users .+ AND pools.archived = 'f'").
 		WithArgs(int64(789)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
 
@@ -450,11 +464,11 @@ func TestGetUserIDPoolMembershipEndpoint_OwnWithSearch(t *testing.T) {
 	s, mock := setupTestServerForPoolMembership(t)
 
 	// search is trimmed and passed as an ILIKE pattern after user_id, offset and limit
-	mock.ExpectQuery("SELECT .+ FROM pools WHERE user_id = \\$1 AND archived = 'f' AND pools.name ILIKE \\$4 ORDER BY pools.id DESC OFFSET \\$2 LIMIT \\$3").
+	mock.ExpectQuery("SELECT .+ FROM pools WHERE user_id = \\$1 AND pools.archived = 'f' AND pools.name ILIKE \\$4 ORDER BY pools.id DESC OFFSET \\$2 LIMIT \\$3").
 		WithArgs(int64(123), int64(0), 10, "%super%").
 		WillReturnRows(poolMembershipRows())
 
-	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND archived = 'f' AND pools.name ILIKE \\$2").
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND pools.archived = 'f' AND pools.name ILIKE \\$2").
 		WithArgs(int64(123), "%super%").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
@@ -506,11 +520,11 @@ func TestGetUserIDPoolMembershipEndpoint_OwnWithoutSearch(t *testing.T) {
 	s, mock := setupTestServerForPoolMembership(t)
 
 	// a blank search must not add an ILIKE clause or an extra argument
-	mock.ExpectQuery("SELECT .+ FROM pools WHERE user_id = \\$1 AND archived = 'f' ORDER BY pools.id DESC OFFSET \\$2 LIMIT \\$3").
+	mock.ExpectQuery("SELECT .+ FROM pools WHERE user_id = \\$1 AND pools.archived = 'f' ORDER BY pools.id DESC OFFSET \\$2 LIMIT \\$3").
 		WithArgs(int64(123), int64(0), 10).
 		WillReturnRows(poolMembershipRows())
 
-	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND archived = 'f'$").
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM pools WHERE user_id = \\$1 AND pools.archived = 'f'$").
 		WithArgs(int64(123)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
@@ -572,4 +586,58 @@ func TestGetUserIDPoolMembershipEndpoint_BelongWithoutSearch(t *testing.T) {
 
 	g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK))
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
+func TestGetUserIDPoolMembershipEndpoint_ArchivedFilter(t *testing.T) {
+	const (
+		own    = "FROM pools WHERE user_id = \\$1"
+		belong = "FROM pools LEFT JOIN pools_users ON pools.id = pools_users.pool_id WHERE pools_users.user_id = \\$1"
+	)
+
+	for name, test := range map[string]struct {
+		target string
+		from   string
+		filter string
+	}{
+		"own active":                         {"own?archived=false", own, " AND pools.archived = 'f'"},
+		"own archived":                       {"own?archived=true", own, " AND pools.archived = 't'"},
+		"own archived wins over the include": {"own?archived=true&includeArchived=true", own, " AND pools.archived = 't'"},
+		"belong active":                      {"belong?archived=false", belong, " AND pools.archived = 'f'"},
+		"belong archived":                    {"belong?archived=true", belong, " AND pools.archived = 't'"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			s, mock := setupTestServerForPoolMembership(t)
+
+			mock.ExpectQuery("SELECT .+ "+test.from+test.filter+" ORDER BY pools.id DESC OFFSET \\$2 LIMIT \\$3").
+				WithArgs(int64(123), int64(0), 10).
+				WillReturnRows(poolMembershipRows())
+
+			mock.ExpectQuery("SELECT COUNT\\(\\*\\) " + test.from + test.filter + "$").
+				WithArgs(int64(123)).
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+			req := httptest.NewRequest(http.MethodGet, "/user/123/pool/"+test.target, nil)
+			rec := httptest.NewRecorder()
+			ctx := context.WithValue(req.Context(), ctxUserIDKey, int64(123))
+
+			s.Router.ServeHTTP(rec, req.WithContext(ctx))
+
+			g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK))
+			g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+		})
+	}
+}
+
+func TestGetUserIDPoolMembershipEndpoint_InvalidArchived(t *testing.T) {
+	g := gomega.NewWithT(t)
+	s, _ := setupTestServerForPoolMembership(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/user/123/pool/own?archived=maybe", nil)
+	rec := httptest.NewRecorder()
+	ctx := context.WithValue(req.Context(), ctxUserIDKey, int64(123))
+
+	s.Router.ServeHTTP(rec, req.WithContext(ctx))
+
+	g.Expect(rec.Code).Should(gomega.Equal(http.StatusBadRequest))
 }
