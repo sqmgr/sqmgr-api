@@ -42,6 +42,9 @@ type PoolSummary struct {
 	Pool           *Pool
 	ClaimedSquares int
 
+	// GameCount is how many games the pool has, including any not set up yet
+	GameCount int
+
 	// GameName and GameDate describe the next game that isn't over, or the last
 	// game if they all are. Either is empty if it hasn't been set.
 	GameName string
@@ -57,6 +60,7 @@ type PoolSummaryJSON struct {
 	State          PoolState     `json:"state"`
 	ClaimedSquares int           `json:"claimedSquares"`
 	TotalSquares   int           `json:"totalSquares"`
+	GameCount      int           `json:"gameCount"`
 	Game           *PoolGameJSON `json:"game"`
 }
 
@@ -86,6 +90,7 @@ func (s *PoolSummary) JSON() *PoolSummaryJSON {
 		State:          s.State(),
 		ClaimedSquares: s.ClaimedSquares,
 		TotalSquares:   s.Pool.NumberOfSquares(),
+		GameCount:      s.GameCount,
 	}
 
 	if s.GameName != "" || !s.GameDate.IsZero() {
@@ -123,10 +128,11 @@ func (m *Model) PoolSummaries(ctx context.Context, pools []*Pool) ([]*PoolSummar
 			game.home_team_name,
 			game.away_team_name,
 			game.event_date,
-			COALESCE(game.is_over, 'f')
+			COALESCE(game.is_over, 'f'),
+			COALESCE(game.game_count, 0)
 		FROM UNNEST($1::bigint[]) AS p (id)
 		LEFT JOIN LATERAL (
-			SELECT *
+			SELECT *, COUNT(*) OVER () AS game_count
 			FROM (
 				SELECT
 					grids.id,
@@ -160,11 +166,11 @@ func (m *Model) PoolSummaries(ctx context.Context, pools []*Pool) ([]*PoolSummar
 
 	for rows.Next() {
 		var id int64
-		var claimed int
+		var claimed, gameCount int
 		var game Grid
 		var eventDate *time.Time
 		var gamesOver bool
-		if err := rows.Scan(&id, &claimed, &game.label, &game.homeTeamName, &game.awayTeamName, &eventDate, &gamesOver); err != nil {
+		if err := rows.Scan(&id, &claimed, &game.label, &game.homeTeamName, &game.awayTeamName, &eventDate, &gamesOver, &gameCount); err != nil {
 			return nil, fmt.Errorf("scanning pool summary: %w", err)
 		}
 
@@ -174,6 +180,7 @@ func (m *Model) PoolSummaries(ctx context.Context, pools []*Pool) ([]*PoolSummar
 		}
 
 		summary.ClaimedSquares = claimed
+		summary.GameCount = gameCount
 		summary.GameName = game.DisplayName()
 		summary.GamesOver = gamesOver
 		if eventDate != nil {

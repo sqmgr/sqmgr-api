@@ -65,12 +65,13 @@ func TestPoolSummaryJSON(t *testing.T) {
 	date := time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC)
 
 	// the pool's own fields stay at the top level
-	full := encode(&PoolSummary{Pool: pool, ClaimedSquares: 18, GameName: "Bills vs. Dolphins", GameDate: date})
+	full := encode(&PoolSummary{Pool: pool, ClaimedSquares: 18, GameCount: 2, GameName: "Bills vs. Dolphins", GameDate: date})
 	g.Expect(full).Should(gomega.HaveKeyWithValue("token", "tok"))
 	g.Expect(full).Should(gomega.HaveKeyWithValue("name", "My Pool"))
 	g.Expect(full).Should(gomega.HaveKeyWithValue("state", "open"))
 	g.Expect(full).Should(gomega.HaveKeyWithValue("claimedSquares", 18.0))
 	g.Expect(full).Should(gomega.HaveKeyWithValue("totalSquares", 25.0))
+	g.Expect(full).Should(gomega.HaveKeyWithValue("gameCount", 2.0))
 	g.Expect(full["game"]).Should(gomega.Equal(map[string]interface{}{"name": "Bills vs. Dolphins", "eventDate": "2027-01-03T00:00:00Z"}))
 
 	noDate := encode(&PoolSummary{Pool: pool, GameName: "Week 1"})
@@ -157,17 +158,18 @@ func TestPoolSummaries(t *testing.T) {
 		game  string
 		date  time.Time
 		state PoolState
+		count int
 	}{
-		{"new pool", newPool(), "", time.Time{}, PoolStateOpen},
-		{"unlinked game today", newPool(game{home: "A", date: day(0)}), "A", day(0), PoolStateOpen},
-		{"unlinked game yesterday", newPool(game{home: "A", date: day(-1)}), "A", day(-1), PoolStateFinal},
-		{"named game with no date", newPool(game{home: "A"}), "A", time.Time{}, PoolStateOpen},
-		{"linked game that ended today", newPool(game{home: "A", date: day(0), event: final}), "A", day(0), PoolStateFinal},
-		{"linked game running past midnight", newPool(game{home: "A", date: day(-1), event: inProgress}), "A", day(-1), PoolStateOpen},
-		{"next of several games", newPool(game{home: "A", date: day(-7)}, game{home: "C", date: day(9)}, game{home: "B", date: day(2)}), "B", day(2), PoolStateOpen},
-		{"game not set up yet comes last", newPool(game{home: "A", date: day(-7)}, game{}, game{home: "B", date: day(2)}), "B", day(2), PoolStateOpen},
-		{"last of several finished games", newPool(game{home: "A", date: day(-14)}, game{home: "C", date: day(-1)}, game{home: "B", date: day(-7)}), "C", day(-1), PoolStateFinal},
-		{"deleted games are ignored", newPool(game{home: "A", date: day(-1)}, game{home: "B", date: day(5), deleted: true}), "A", day(-1), PoolStateFinal},
+		{"new pool", newPool(), "", time.Time{}, PoolStateOpen, 1},
+		{"unlinked game today", newPool(game{home: "A", date: day(0)}), "A", day(0), PoolStateOpen, 1},
+		{"unlinked game yesterday", newPool(game{home: "A", date: day(-1)}), "A", day(-1), PoolStateFinal, 1},
+		{"named game with no date", newPool(game{home: "A"}), "A", time.Time{}, PoolStateOpen, 1},
+		{"linked game that ended today", newPool(game{home: "A", date: day(0), event: final}), "A", day(0), PoolStateFinal, 1},
+		{"linked game running past midnight", newPool(game{home: "A", date: day(-1), event: inProgress}), "A", day(-1), PoolStateOpen, 1},
+		{"next of several games", newPool(game{home: "A", date: day(-7)}, game{home: "C", date: day(9)}, game{home: "B", date: day(2)}), "B", day(2), PoolStateOpen, 3},
+		{"game not set up yet comes last", newPool(game{home: "A", date: day(-7)}, game{}, game{home: "B", date: day(2)}), "B", day(2), PoolStateOpen, 3},
+		{"last of several finished games", newPool(game{home: "A", date: day(-14)}, game{home: "C", date: day(-1)}, game{home: "B", date: day(-7)}), "C", day(-1), PoolStateFinal, 3},
+		{"deleted games are ignored", newPool(game{home: "A", date: day(-1)}, game{home: "B", date: day(5), deleted: true}), "A", day(-1), PoolStateFinal, 1},
 	}
 
 	claimedPool := tests[1].pool
@@ -199,6 +201,8 @@ func TestPoolSummaries(t *testing.T) {
 			g.Expect(summary.GameName).Should(gomega.Equal(name))
 			g.Expect(summary.GameDate.Equal(test.date)).Should(gomega.BeTrue(), summary.GameDate.String())
 			g.Expect(summary.State()).Should(gomega.Equal(test.state))
+
+			g.Expect(summary.GameCount).Should(gomega.Equal(test.count))
 
 			claimed := 0
 			if test.pool == claimedPool {

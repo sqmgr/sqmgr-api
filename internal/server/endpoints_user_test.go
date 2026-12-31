@@ -464,8 +464,8 @@ func poolMembershipRows() *sqlmock.Rows {
 func expectPoolSummaries(mock sqlmock.Sqlmock) *sqlmock.ExpectedQuery {
 	return mock.ExpectQuery("SELECT p.id, \\(SELECT COUNT\\(\\*\\) FROM pool_squares .+ FROM UNNEST").
 		WithArgs("{1}", sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "claimed", "label", "home_team_name", "away_team_name", "event_date", "is_over"}).
-			AddRow(int64(1), 62, nil, "Dolphins", "Bills", time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC), false))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "claimed", "label", "home_team_name", "away_team_name", "event_date", "is_over", "game_count"}).
+			AddRow(int64(1), 62, nil, "Dolphins", "Bills", time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC), false, 8))
 }
 
 func TestGetUserIDPoolMembershipEndpoint_OwnWithSearch(t *testing.T) {
@@ -497,6 +497,7 @@ func TestGetUserIDPoolMembershipEndpoint_OwnWithSearch(t *testing.T) {
 			State          string `json:"state"`
 			ClaimedSquares int    `json:"claimedSquares"`
 			TotalSquares   int    `json:"totalSquares"`
+			GameCount      int    `json:"gameCount"`
 			Game           struct {
 				Name      string    `json:"name"`
 				EventDate time.Time `json:"eventDate"`
@@ -511,6 +512,7 @@ func TestGetUserIDPoolMembershipEndpoint_OwnWithSearch(t *testing.T) {
 	g.Expect(result.Pools[0].State).Should(gomega.Equal("open"))
 	g.Expect(result.Pools[0].ClaimedSquares).Should(gomega.Equal(62))
 	g.Expect(result.Pools[0].TotalSquares).Should(gomega.Equal(100))
+	g.Expect(result.Pools[0].GameCount).Should(gomega.Equal(8))
 	g.Expect(result.Pools[0].Game.Name).Should(gomega.Equal("Bills vs. Dolphins"))
 	g.Expect(result.Pools[0].Game.EventDate).Should(gomega.Equal(time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC)))
 	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
