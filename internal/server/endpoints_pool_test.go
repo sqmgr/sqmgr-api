@@ -3633,12 +3633,12 @@ func playoffEventRows(league model.SportsLeague, events ...playoffEventRow) *sql
 // sports_event_id are NULL here: the link to the event is established by the
 // UPDATE that follows, not by the insert.
 func expectSeasonGridSave(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string) {
-	expectLinkedGridSave(mock, gridID, eventID, ord, homeTeamName, awayTeamName, nil, sqlmock.AnyArg())
+	expectLinkedGridSave(mock, gridID, eventID, ord, homeTeamName, awayTeamName, nil, sqlmock.AnyArg(), nil)
 }
 
 // expectLinkedGridSave is expectSeasonGridSave with control over the label and
 // event date that are expected to be saved
-func expectLinkedGridSave(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string, label, eventDate driver.Value) {
+func expectLinkedGridSave(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string, label, eventDate, payoutConfig driver.Value) {
 	now := time.Now()
 
 	mock.ExpectBegin()
@@ -3660,7 +3660,7 @@ func expectLinkedGridSave(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, 
 			"active",     // $9  state
 			label,        // $10 label
 			eventID,      // $11 sports_event_id
-			nil,          // $12 payout_config
+			payoutConfig, // $12 payout_config
 			gridID,       // $13 id
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -3671,12 +3671,12 @@ func expectLinkedGridSave(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, 
 // Unlike expectSeasonGridSave there is no new_grid() call: the existing row is
 // updated in place.
 func expectSeasonGridReplace(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string) {
-	expectLinkedGridReplace(mock, gridID, eventID, ord, homeTeamName, awayTeamName, nil, sqlmock.AnyArg())
+	expectLinkedGridReplace(mock, gridID, eventID, ord, homeTeamName, awayTeamName, nil, sqlmock.AnyArg(), nil)
 }
 
 // expectLinkedGridReplace is expectSeasonGridReplace with control over the label and
 // event date that are expected to be saved
-func expectLinkedGridReplace(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string, label, eventDate driver.Value) {
+func expectLinkedGridReplace(mock sqlmock.Sqlmock, gridID, eventID int64, ord int, homeTeamName, awayTeamName string, label, eventDate, payoutConfig driver.Value) {
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE grid_settings SET").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE grids SET").
@@ -3692,7 +3692,7 @@ func expectLinkedGridReplace(mock sqlmock.Sqlmock, gridID, eventID int64, ord in
 			"active",     // $9  state
 			label,        // $10 label
 			eventID,      // $11 sports_event_id
-			nil,          // $12 payout_config
+			payoutConfig, // $12 payout_config
 			gridID,       // $13 id
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -4424,6 +4424,62 @@ func TestPostPoolTokenSeason_PlaceholderTeamRejected(t *testing.T) {
 // TestPostPoolTokenPlayoffs_CreatesLabeledGridsForBracketOnly verifies that only
 // bracket games are linked, that each grid is labeled with its round, and that
 // the event date is the Eastern calendar date.
+func TestPostPoolToken_LinkedGamesPayOn(t *testing.T) {
+	kickoff := time.Date(2027, 1, 26, 0, 30, 0, 0, time.UTC)
+	saves := func(mock sqlmock.Sqlmock, first, second interface{}, home, away string) {
+		expectSeasonLinkedEventsQuery(mock)
+		// one game goes in the pool's untouched grid, and the other in a new one
+		expectSeasonFirstGridLoad(mock, 7, nil)
+		expectSeasonGridsCount(mock, 1)
+		expectLinkedGridReplace(mock, 7, 5001, 0, home, away, first, sqlmock.AnyArg(), "hf")
+		if second != nil {
+			expectLinkedGridSave(mock, 21, 5002, 1, "TBD", "TBD", second, sqlmock.AnyArg(), "hf")
+		}
+	}
+
+	g := gomega.NewWithT(t)
+	s, mock, m := setupTestServerForSeason(t)
+	user := &model.User{Model: m, ID: 100, Store: model.UserStoreAuth0}
+	poolToken := "test-token-pays-on"
+	pool := seasonPoolForContext(t, g, s, mock, poolToken)
+
+	check := func(rec *httptest.ResponseRecorder, count int) {
+		g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK))
+		var resp seasonResponse
+		g.Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).Should(gomega.Succeed())
+		g.Expect(resp.Grids).Should(gomega.HaveLen(count))
+		for _, grid := range resp.Grids {
+			g.Expect(grid["payoutConfig"]).Should(gomega.Equal("hf"))
+		}
+		g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+	}
+
+	expectPostseasonEventsQuery(mock, model.SportsLeagueNFL, playoffEventRows(model.SportsLeagueNFL,
+		playoffEventRow{5001, "AFC Championship", kickoff}, playoffEventRow{5002, "Super Bowl LXI", kickoff}))
+	expectPlayoffTeamQueries(mock, model.SportsLeagueNFL)
+	saves(mock, "AFC Championship", "Super Bowl LXI", "TBD", "TBD")
+	check(playoffsRequest(s, user, pool, poolToken, `{"league":"nfl","payoutConfig":"hf"}`), 2)
+
+	expectSeasonTeamQuery(mock, model.SportsLeagueNFL, "1", "Chiefs", "Kansas City Chiefs", "E31837", "FFB612")
+	expectSeasonUpcomingEventsQuery(mock, model.SportsLeagueNFL, "1", seasonSingleEventRows(model.SportsLeagueNFL))
+	expectSeasonTeamQuery(mock, model.SportsLeagueNFL, "1", "Chiefs", "Kansas City Chiefs", "E31837", "FFB612")
+	expectSeasonTeamQuery(mock, model.SportsLeagueNFL, "2", "Bills", "Buffalo Bills", "00338D", "C60C30")
+	saves(mock, nil, nil, "Kansas City Chiefs", "Buffalo Bills")
+	check(seasonRequest(s, user, pool, poolToken, `{"league":"nfl","teamId":"1","payoutConfig":"hf"}`), 1)
+
+	// nothing is added when they can't pay that
+	for _, rec := range []*httptest.ResponseRecorder{
+		playoffsRequest(s, user, pool, poolToken, `{"league":"nfl","payoutConfig":"overtime"}`),
+		seasonRequest(s, user, pool, poolToken, `{"league":"nfl","teamId":"1","payoutConfig":"overtime"}`),
+	} {
+		g.Expect(rec.Code).Should(gomega.Equal(http.StatusBadRequest))
+		var resp ErrorResponse
+		g.Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).Should(gomega.Succeed())
+		g.Expect(resp.ValidationErrors).Should(gomega.HaveKey("payoutConfig"))
+	}
+	g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
+}
+
 func TestPostPoolTokenPlayoffs_CreatesLabeledGridsForBracketOnly(t *testing.T) {
 	// midnight Eastern, ESPN's date for a game without a kickoff time
 	unscheduled := time.Date(2027, 1, 16, 5, 0, 0, 0, time.UTC)
@@ -4465,8 +4521,8 @@ func TestPostPoolTokenPlayoffs_CreatesLabeledGridsForBracketOnly(t *testing.T) {
 			// the pool's untouched first grid is used for the first game
 			expectSeasonFirstGridLoad(mock, 7, nil)
 			expectSeasonGridsCount(mock, 1)
-			expectLinkedGridReplace(mock, 7, 6001, 0, "TBD", "TBD", tt.first, jan16)
-			expectLinkedGridSave(mock, 21, 6002, 1, "TBD", "TBD", tt.last, jan25)
+			expectLinkedGridReplace(mock, 7, 6001, 0, "TBD", "TBD", tt.first, jan16, nil)
+			expectLinkedGridSave(mock, 21, 6002, 1, "TBD", "TBD", tt.last, jan25, nil)
 
 			rec := playoffsRequest(s, user, pool, poolToken, fmt.Sprintf(`{"league":%q}`, tt.league))
 			g.Expect(rec.Code).Should(gomega.Equal(http.StatusOK))

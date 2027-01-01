@@ -1498,6 +1498,8 @@ func (s *Server) postPoolTokenSeasonEndpoint() http.HandlerFunc {
 	type payload struct {
 		League string `json:"league"`
 		TeamID string `json:"teamId"`
+		// Which periods each of the games pays. The pool's rotation decides without it.
+		PayoutConfig string `json:"payoutConfig"`
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -1514,6 +1516,7 @@ func (s *Server) postPoolTokenSeasonEndpoint() http.HandlerFunc {
 
 		v := validator.New()
 		validateFootballLeague(v, data.League)
+		payoutConfig := validatePayoutConfig(v, data.PayoutConfig, data.League)
 
 		if data.TeamID == "" {
 			v.AddError("teamId", "A team is required")
@@ -1561,7 +1564,7 @@ func (s *Server) postPoolTokenSeasonEndpoint() http.HandlerFunc {
 			return
 		}
 
-		s.linkEventsToPool(w, r, pool, events, false)
+		s.linkEventsToPool(w, r, pool, events, payoutConfig, false)
 	}
 }
 
@@ -1573,6 +1576,8 @@ func (s *Server) postPoolTokenSeasonEndpoint() http.HandlerFunc {
 func (s *Server) postPoolTokenPlayoffsEndpoint() http.HandlerFunc {
 	type payload struct {
 		League string `json:"league"`
+		// Which periods each of the games pays. The pool's rotation decides without it.
+		PayoutConfig string `json:"payoutConfig"`
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -1589,6 +1594,7 @@ func (s *Server) postPoolTokenPlayoffsEndpoint() http.HandlerFunc {
 
 		v := validator.New()
 		validateFootballLeague(v, data.League)
+		payoutConfig := validatePayoutConfig(v, data.PayoutConfig, data.League)
 		if !v.OK() {
 			s.writeJSONResponse(w, http.StatusBadRequest, ErrorResponse{
 				Status:           statusError,
@@ -1619,7 +1625,7 @@ func (s *Server) postPoolTokenPlayoffsEndpoint() http.HandlerFunc {
 			return
 		}
 
-		s.linkEventsToPool(w, r, pool, events, true)
+		s.linkEventsToPool(w, r, pool, events, payoutConfig, true)
 	}
 }
 
@@ -1631,6 +1637,23 @@ func validateFootballLeague(v *validator.Validator, league string) {
 	}
 }
 
+// validatePayoutConfig returns the periods that the league's games are going to
+// pay, or nil when that's left to the pool. It adds a validation error when they
+// can't pay those.
+func validatePayoutConfig(v *validator.Validator, payoutConfig, league string) *model.NumberSetConfig {
+	if payoutConfig == "" {
+		return nil
+	}
+
+	config := model.NumberSetConfig(payoutConfig)
+	if !model.IsValidNumberSetConfigForLeague(config, model.SportsLeague(league)) {
+		v.AddError("payoutConfig", "These games can't pay on those periods")
+		return nil
+	}
+
+	return &config
+}
+
 // linkEventsToPool creates a grid for each event that isn't already linked to
 // an active grid in the pool and writes the response. The pool's first grid is
 // used for the first event when it's still pristine.
@@ -1638,7 +1661,7 @@ func validateFootballLeague(v *validator.Validator, league string) {
 // When labelGrids is true each grid is labeled with the event's name (e.g.
 // "Super Bowl LXI"). Without it, playoff games whose teams are undetermined
 // would all be called "TBD vs. TBD".
-func (s *Server) linkEventsToPool(w http.ResponseWriter, r *http.Request, pool *model.Pool, events []*model.SportsEvent, labelGrids bool) {
+func (s *Server) linkEventsToPool(w http.ResponseWriter, r *http.Request, pool *model.Pool, events []*model.SportsEvent, payoutConfig *model.NumberSetConfig, labelGrids bool) {
 	// Created counts every game that now has a grid, which includes the
 	// pristine grid that was updated in place. Replaced (0 or 1) reports how
 	// many of those grids already existed, so a caller can tell how many grids
@@ -1732,6 +1755,7 @@ func (s *Server) linkEventsToPool(w http.ResponseWriter, r *http.Request, pool *
 		}
 
 		populateGridFromEvent(grid, event)
+		grid.SetPayoutConfig(payoutConfig)
 		if labelGrids && event.Name != nil {
 			grid.SetLabel(*event.Name)
 		}
