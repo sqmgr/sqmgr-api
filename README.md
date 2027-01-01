@@ -142,6 +142,7 @@ Method | Path | Description
 `GET` | `/` | Health check (returns status and version)
 `GET` | `/pool/configuration` | Get pool configuration options
 `GET` | `/pool/{token}/squares/public` | Get the public (read-only) view of a pool's squares
+`GET` | `/pool/{token}/name` | Get only the pool's name, for the page that asks for its password
 `GET` | `/pool/{token}/preview` | Page with link preview tags for messaging apps. A pool that needs a password also needs `?invite={invite}`; otherwise it's a 404
 `GET` | `/pool/{token}/preview.png` | The picture for the link preview. Takes the same `invite`
 `GET` | `/pool/{token}/events` | Server-sent event stream of pool/score updates
@@ -162,7 +163,7 @@ Method | Path | Description
 `GET` | `/user/self/stats` | Get current user stats
 `POST` | `/pool` | Create a new pool
 `GET` | `/pool/{token}` | Get pool details
-`POST` | `/pool/{token}` | Update pool settings _(manager)_
+`POST` | `/pool/{token}` | Update pool settings _(manager)_. The `pricing` action sets `squarePrice` and `payouts`, in cents
 `POST` | `/pool/{token}/member` | Add member to pool
 `POST` | `/pool/{token}/event` | Record how the pool was set up or found, such as `{"event": "arrived", "detail": "qr"}`. Doesn't save who did it
 `GET` | `/pool/{token}/grid` | List grids in pool

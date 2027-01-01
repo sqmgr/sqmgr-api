@@ -456,8 +456,8 @@ func poolMembershipRows() *sqlmock.Rows {
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	return sqlmock.NewRows([]string{
 		"id", "token", "user_id", "name", "grid_type", "number_set_config", "password_hash",
-		"password_required", "open_access_on_lock", "locks", "created", "modified", "check_id", "archived",
-	}).AddRow(int64(1), "tok-1", int64(123), "Super Bowl Squares", "std100", "standard", "hash", true, false, nil, now, now, int64(0), false)
+		"password_required", "open_access_on_lock", "locks", "created", "modified", "check_id", "archived", "square_price", "payouts",
+	}).AddRow(int64(1), "tok-1", int64(123), "Super Bowl Squares", "std100", "standard", "hash", true, false, nil, now, now, int64(0), false, nil, []byte("{}"))
 }
 
 // expectPoolSummaries expects the summary of the pool in poolMembershipRows

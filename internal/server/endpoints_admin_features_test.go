@@ -382,7 +382,7 @@ func adminTestPoolRow(token string) *sqlmock.Rows {
 	now := time.Now()
 	return sqlmock.NewRows(testPoolColumns).AddRow(
 		int64(10), token, int64(1), "Test Pool", "std100", "standard", "hash",
-		true, false, nil, now, now, 0, false,
+		true, false, nil, now, now, 0, false, nil, []byte("{}"),
 	)
 }
 

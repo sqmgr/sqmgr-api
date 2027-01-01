@@ -55,7 +55,7 @@ func setupTestServerWithMock(t *testing.T) (*Server, sqlmock.Sqlmock) {
 var testPoolColumns = []string{
 	"id", "token", "user_id", "name", "grid_type", "number_set_config", "password_hash",
 	"password_required", "open_access_on_lock", "locks", "created", "modified",
-	"check_id", "archived",
+	"check_id", "archived", "square_price", "payouts",
 }
 
 // squaresColumns matches the columns returned by Pool.Squares() query
@@ -104,6 +104,8 @@ func TestGetPoolTokenSquaresPublicEndpoint_NoPasswordRequired(t *testing.T) {
 		now,          // modified
 		1,            // check_id
 		false,        // archived
+		nil,          // square_price
+		[]byte("{}"), // payouts
 	)
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs("test-token").
@@ -151,6 +153,8 @@ func TestGetPoolTokenSquaresPublicEndpoint_PasswordRequired_NoCredentials(t *tes
 		now,          // modified
 		1,            // check_id
 		false,        // archived
+		nil,          // square_price
+		[]byte("{}"), // payouts
 	)
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs("test-token").
@@ -192,6 +196,8 @@ func TestGetPoolTokenSquaresPublicEndpoint_PasswordRequired_WrongPassword(t *tes
 		now,                 // modified
 		1,                   // check_id
 		false,               // archived
+		nil,                 // square_price
+		[]byte("{}"),        // payouts
 	)
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs("test-token").
@@ -233,6 +239,8 @@ func TestGetPoolTokenSquaresPublicEndpoint_PasswordRequired_CorrectPassword(t *t
 		now,                 // modified
 		1,                   // check_id
 		false,               // archived
+		nil,                 // square_price
+		[]byte("{}"),        // payouts
 	)
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs("test-token").
@@ -292,6 +300,8 @@ func TestGetPoolTokenSquaresPublicEndpoint_LockedWithOpenAccess(t *testing.T) {
 		now,          // modified
 		1,            // check_id
 		false,        // archived
+		nil,          // square_price
+		[]byte("{}"), // payouts
 	)
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs("test-token").
@@ -336,6 +346,8 @@ func TestGetPoolTokenSquaresPublicEndpoint_LockedNoOpenAccess(t *testing.T) {
 		now,          // modified
 		1,            // check_id
 		false,        // archived
+		nil,          // square_price
+		[]byte("{}"), // payouts
 	)
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs("test-token").

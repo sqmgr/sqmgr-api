@@ -251,6 +251,10 @@ func (s *Server) postPoolTokenEndpoint() http.HandlerFunc {
 		PasswordRequired bool    `json:"passwordRequired"`
 		OpenAccessOnLock bool    `json:"openAccessOnLock"`
 		NumberSetConfig  string  `json:"numberSetConfig"`
+
+		// What a square costs and what each period pays, in cents
+		SquarePrice int64         `json:"squarePrice"`
+		Payouts     model.Payouts `json:"payouts"`
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -330,6 +334,13 @@ func (s *Server) postPoolTokenEndpoint() http.HandlerFunc {
 			}
 
 			pool.SetName(name)
+			err = pool.Save(r.Context())
+		case "pricing":
+			if err := pool.SetPricing(resp.SquarePrice, resp.Payouts); err != nil {
+				s.writeErrorResponse(w, http.StatusBadRequest, err)
+				return
+			}
+
 			err = pool.Save(r.Context())
 		case "changeNumberSetConfig":
 			if !model.IsValidNumberSetConfig(resp.NumberSetConfig) {
@@ -657,6 +668,30 @@ func (s *Server) getPoolTokenEndpoint() http.HandlerFunc {
 		}
 
 		s.writeJSONResponse(w, http.StatusOK, resp)
+	}
+}
+
+// getPoolTokenNameEndpoint returns the name of a pool, so that the page that asks
+// for its password can say which pool it's for. Anyone who has the pool's link can
+// read it. Everything else about the pool still needs the password.
+func (s *Server) getPoolTokenNameEndpoint() http.HandlerFunc {
+	type response struct {
+		Name string `json:"name"`
+	}
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		pool, err := s.model.PoolByToken(r.Context(), mux.Vars(r)["token"])
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				s.writeErrorResponse(w, http.StatusNotFound, nil)
+				return
+			}
+
+			s.writeErrorResponse(w, http.StatusInternalServerError, err)
+			return
+		}
+
+		s.writeJSONResponse(w, http.StatusOK, response{Name: pool.Name()})
 	}
 }
 

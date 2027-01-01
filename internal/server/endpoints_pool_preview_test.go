@@ -51,7 +51,7 @@ func (p previewPool) expect(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(previewToken).
 		WillReturnRows(sqlmock.NewRows(testPoolColumns).
-			AddRow(1, previewToken, 100, name, "std100", "standard", "hash", p.passwordRequired, p.openAccessOnLock, p.locks, now, now, 3, p.archived))
+			AddRow(1, previewToken, 100, name, "std100", "standard", "hash", p.passwordRequired, p.openAccessOnLock, p.locks, now, now, 3, p.archived, nil, []byte("{}")))
 }
 
 func expectPreviewInvite(mock sqlmock.Sqlmock, poolID, checkID int, expires time.Time) {

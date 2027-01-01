@@ -65,7 +65,7 @@ func TestPoolHandler_MissingUserContext(t *testing.T) {
 
 	// Pool loads fine
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -161,7 +161,7 @@ func TestPoolGridSquareManagerHandler_MissingUserContext(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -237,7 +237,7 @@ func TestPoolManagerHandler_MissingUserContext(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -287,7 +287,7 @@ func TestPoolManagerHandler_NonManagerGetsForbidden(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -342,7 +342,7 @@ func TestGetPoolTokenMemberEmails(t *testing.T) {
 	poolToken := "test-member-emails"
 	now := time.Now()
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -391,7 +391,7 @@ func TestGetPoolTokenMemberEmails_NoEmailsReturnsEmptyList(t *testing.T) {
 	poolToken := "test-member-emails-empty"
 	now := time.Now()
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -425,7 +425,7 @@ func TestGetPoolTokenMemberEmails_NonManagerForbidden(t *testing.T) {
 	poolToken := "test-member-emails-forbidden"
 	now := time.Now()
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -457,7 +457,7 @@ func TestGetPoolTokenMemberEmails_QueryError(t *testing.T) {
 	poolToken := "test-member-emails-error"
 	now := time.Now()
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -641,7 +641,7 @@ func poolColumns() []string {
 	return []string{
 		"id", "token", "user_id", "name", "grid_type", "number_set_config",
 		"password_hash", "password_required", "open_access_on_lock", "locks",
-		"created", "modified", "check_id", "archived",
+		"created", "modified", "check_id", "archived", "square_price", "payouts",
 	}
 }
 
@@ -670,7 +670,7 @@ func TestGetPoolTokenEndpoint_AdminReceivesCanChangeNumberSetConfig(t *testing.T
 
 	// First query: load the pool for context
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -727,7 +727,7 @@ func TestGetPoolTokenEndpoint_NonAdminDoesNotReceiveCanChangeNumberSetConfig(t *
 
 	// First query: load the pool for context
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -811,7 +811,7 @@ func TestDrawNumbers_LocksPoolByDefault(t *testing.T) {
 
 	// Pool is NOT locked (locks = nil)
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -900,7 +900,7 @@ func TestDrawNumbers_DoesNotLockPoolWhenLockPoolFalse(t *testing.T) {
 
 	// Pool is NOT locked (locks = nil)
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -982,7 +982,7 @@ func TestDrawNumbers_DoesNotLockAlreadyLockedPool(t *testing.T) {
 
 	// Pool IS already locked
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, pastLocks, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, pastLocks, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1063,7 +1063,7 @@ func TestDrawManualNumbers_PublishesGridAndPoolUpdated(t *testing.T) {
 
 	// Pool is NOT locked (locks = nil)
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1152,7 +1152,7 @@ func TestDrawNumbers_RefusesRedrawWhenNumberSetsExist(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "123f", "hash", true, false, now.Add(-time.Hour), now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "123f", "hash", true, false, now.Add(-time.Hour), now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1230,7 +1230,7 @@ func TestGetPoolTokenGrid_ReturnsNumberSetsWhenPayoutConfigIsStandard(t *testing
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
 		WillReturnRows(sqlmock.NewRows(poolColumns()).
-			AddRow(1, poolToken, int64(100), "Test Pool", "std100", "123f", "hash", true, false, now.Add(-time.Hour), now, now, 0, false))
+			AddRow(1, poolToken, int64(100), "Test Pool", "std100", "123f", "hash", true, false, now.Add(-time.Hour), now, now, 0, false, nil, []byte("{}")))
 
 	pool, err := m.PoolByToken(context.Background(), poolToken)
 	g.Expect(err).ShouldNot(gomega.HaveOccurred())
@@ -1326,7 +1326,7 @@ func TestPoolHandler_SiteAdminBypassesPasswordProtectedPool(t *testing.T) {
 
 	// Password-protected pool owned by user 100
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Protected Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Protected Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1363,7 +1363,7 @@ func TestPoolHandler_SiteAdminNotAutoJoined(t *testing.T) {
 
 	// Open pool (password_required = false), so non-admins would be auto-joined
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Open Pool", "std100", "standard", "hash", false, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Open Pool", "std100", "standard", "hash", false, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1400,7 +1400,7 @@ func TestPoolHandler_NonAdminNonMemberDenied(t *testing.T) {
 
 	// Password-protected pool owned by user 100
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Protected Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Protected Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1439,7 +1439,7 @@ func TestSaveGrid_BlocksChangingFinalLinkedEvent(t *testing.T) {
 
 	// Create pool
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1535,7 +1535,7 @@ func TestSaveGrid_BlocksChangingToAnotherEventWhenFinal(t *testing.T) {
 
 	// Create pool
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1648,7 +1648,7 @@ func TestGetPoolTokenInviteToken_CreatesNewInvite(t *testing.T) {
 
 	// Load pool for context
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1705,7 +1705,7 @@ func TestGetPoolTokenInviteToken_ReusesActiveInvite(t *testing.T) {
 
 	// Load pool for context
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1758,7 +1758,7 @@ func TestGetPoolTokenInviteToken_NonAdminForbidden(t *testing.T) {
 
 	// Load pool for context (owner is 100, user is 200)
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1818,7 +1818,7 @@ func TestPostPoolTokenMember_JoinWithInviteToken(t *testing.T) {
 
 	// PoolByToken query
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1871,7 +1871,7 @@ func TestPostPoolTokenMember_InvalidInviteToken(t *testing.T) {
 
 	// PoolByToken query
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1911,7 +1911,7 @@ func TestPostPoolTokenMember_ExpiredInviteToken(t *testing.T) {
 
 	// PoolByToken query
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -1954,7 +1954,7 @@ func TestPostPoolTokenMember_InviteTokenWrongPool(t *testing.T) {
 
 	// PoolByToken query - pool ID is 1
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2023,7 +2023,7 @@ func TestAdminUnclaim_AlsoUnclaimsSecondarySquare(t *testing.T) {
 
 	// Load pool (roll100 type, owner is user 100)
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2106,7 +2106,7 @@ func TestAdminUnclaim_OnlyUnclaimsTargetedSquareChildren(t *testing.T) {
 
 	// Load pool (roll100 type, owner is user 100)
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2186,7 +2186,7 @@ func TestAdminStateChange_NonUnclaimDoesNotAffectChildren(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2250,7 +2250,7 @@ func TestAdminRename_BlocksRenameOfSecondarySquare(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2301,7 +2301,7 @@ func TestAdminRename_AlsoRenamesSecondarySquare(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2379,7 +2379,7 @@ func TestSaveGrid_AllowsKeepingSameEventWhenFinal(t *testing.T) {
 
 	// Create pool
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2492,7 +2492,7 @@ func TestPostPoolTokenSquaresBulk_NonAdminGetsForbidden(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2535,7 +2535,7 @@ func TestPostPoolTokenSquaresBulk_InvalidActionReturnsBadRequest(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2572,7 +2572,7 @@ func TestPostPoolTokenSquaresBulk_ClaimSucceeds(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2633,7 +2633,7 @@ func TestPostPoolTokenSquaresBulk_UnclaimSucceeds(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2691,7 +2691,7 @@ func TestPostPoolTokenSquaresBulk_SetStateSucceeds(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2749,7 +2749,7 @@ func TestPostPoolTokenSquaresBulk_AlreadyClaimedReturnsPartialError(t *testing.T
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2822,7 +2822,7 @@ func TestAdminSetState_CannotChangeStateOfUnclaimedSquare(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2866,7 +2866,7 @@ func TestPostPoolTokenSquaresBulk_SetStateFailsForUnclaimedSquare(t *testing.T) 
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2939,7 +2939,7 @@ func TestPostPoolTokenSquaresBulk_SetStateToClaimedSucceeds(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -2997,7 +2997,7 @@ func TestPostPoolTokenSquaresBulk_SetStateWithNoteUsesProvidedNote(t *testing.T)
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -3056,7 +3056,7 @@ func TestPostPoolTokenSquaresBulk_SecondarySquareReturnsError(t *testing.T) {
 
 	// roll100 pool
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -3111,7 +3111,7 @@ func TestPostPoolTokenSquaresBulk_UnclaimRoll100AlsoUnclainsSecondary(t *testing
 
 	// roll100 pool
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "roll100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -3206,7 +3206,7 @@ func TestGetSquareDetail_SiteAdminSeesLogsAndUserInfo(t *testing.T) {
 
 	// Load pool (owner is user 100, NOT user 999)
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -3279,7 +3279,7 @@ func TestGetSquareDetail_NonAdminDoesNotSeeLogs(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -3342,7 +3342,7 @@ func TestGetPoolTokenEndpoint_SiteAdminGetsManagerVisibilityTrue(t *testing.T) {
 	now := time.Now()
 
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).
@@ -3415,7 +3415,7 @@ func seasonPoolForContext(t *testing.T, g *gomega.WithT, s *Server, mock sqlmock
 
 	now := time.Now()
 	poolRows := sqlmock.NewRows(poolColumns()).
-		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false)
+		AddRow(1, poolToken, int64(100), "Test Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}"))
 
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(poolToken).

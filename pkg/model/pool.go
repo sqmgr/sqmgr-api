@@ -20,6 +20,7 @@ package model
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/lib/pq"
@@ -54,6 +55,8 @@ type Pool struct {
 	locks            time.Time
 	created          time.Time
 	modified         time.Time
+	squarePrice      int64
+	payouts          Payouts
 
 	squares map[int]*PoolSquare
 }
@@ -143,6 +146,8 @@ type PoolJSON struct {
 	Locks            time.Time       `json:"locks"`
 	Created          time.Time       `json:"created"`
 	Modified         time.Time       `json:"modified"`
+	SquarePrice      int64           `json:"squarePrice"`
+	Payouts          Payouts         `json:"payouts"`
 }
 
 // ID returns the id
@@ -212,6 +217,8 @@ func (p *Pool) JSON() *PoolJSON {
 		Locks:            p.Locks(),
 		Created:          p.created,
 		Modified:         p.modified,
+		SquarePrice:      p.squarePrice,
+		Payouts:          p.Payouts(),
 	}
 }
 
@@ -249,12 +256,24 @@ func (p *Pool) CanChangeNumberSetConfig(ctx context.Context) (bool, error) {
 func (m *Model) poolByRow(scan scanFunc) (*Pool, error) {
 	pool := Pool{model: m}
 	var locks *time.Time
-	if err := scan(&pool.id, &pool.token, &pool.userID, &pool.name, &pool.gridType, &pool.numberSetConfig, &pool.passwordHash, &pool.passwordRequired, &pool.openAccessOnLock, &locks, &pool.created, &pool.modified, &pool.checkID, &pool.archived); err != nil {
+	var squarePrice *int64
+	var payouts []byte
+	if err := scan(&pool.id, &pool.token, &pool.userID, &pool.name, &pool.gridType, &pool.numberSetConfig, &pool.passwordHash, &pool.passwordRequired, &pool.openAccessOnLock, &locks, &pool.created, &pool.modified, &pool.checkID, &pool.archived, &squarePrice, &payouts); err != nil {
 		return nil, fmt.Errorf("scanning pool row: %w", err)
 	}
 
 	if locks != nil {
 		pool.locks = locks.In(locationNewYork)
+	}
+
+	if squarePrice != nil {
+		pool.squarePrice = *squarePrice
+	}
+
+	if len(payouts) > 0 {
+		if err := json.Unmarshal(payouts, &pool.payouts); err != nil {
+			return nil, fmt.Errorf("decoding payouts: %w", err)
+		}
 	}
 
 	// XXX: do we want the ability to let the user choose the time zone?
@@ -464,8 +483,10 @@ SET name = $1,
     password_required = $7,
     open_access_on_lock = $8,
     number_set_config = $9,
+    square_price = $10,
+    payouts = $11,
     modified = (NOW() AT TIME ZONE 'utc')
-WHERE id = $10`
+WHERE id = $12`
 
 	var locks *time.Time
 	if !p.locks.IsZero() {
@@ -473,7 +494,17 @@ WHERE id = $10`
 		locks = &locksInUTC
 	}
 
-	_, err := p.model.DB.ExecContext(ctx, query, p.name, p.gridType, p.passwordHash, locks, p.checkID, p.archived, p.passwordRequired, p.openAccessOnLock, p.numberSetConfig, p.id)
+	var squarePrice *int64
+	if p.squarePrice > 0 {
+		squarePrice = &p.squarePrice
+	}
+
+	payouts, err := p.payoutsJSON()
+	if err != nil {
+		return err
+	}
+
+	_, err = p.model.DB.ExecContext(ctx, query, p.name, p.gridType, p.passwordHash, locks, p.checkID, p.archived, p.passwordRequired, p.openAccessOnLock, p.numberSetConfig, squarePrice, payouts, p.id)
 	if err != nil {
 		return fmt.Errorf("saving pool: %w", err)
 	}
@@ -922,7 +953,9 @@ pools.locks,
 pools.created,
 pools.modified,
 pools.check_id,
-pools.archived
+pools.archived,
+pools.square_price,
+pools.payouts
 `
 
 // TransferOwnership makes newOwnerID the pool's owner. The previous owner is

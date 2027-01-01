@@ -45,7 +45,7 @@ func stripPoolRequest(t *testing.T, path, body string, expect func(sqlmock.Sqlmo
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs(stripToken).
 		WillReturnRows(sqlmock.NewRows(poolColumns()).
-			AddRow(1, stripToken, int64(100), "Strip Pool", "strip10", "standard", "hash", true, false, nil, now, now, 0, false))
+			AddRow(1, stripToken, int64(100), "Strip Pool", "strip10", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}")))
 	pool, err := m.PoolByToken(context.Background(), stripToken)
 	g.Expect(err).ShouldNot(gomega.HaveOccurred())
 
@@ -153,7 +153,7 @@ func TestPostPoolEndpoint_Strip(t *testing.T) {
 	mock.ExpectQuery("FROM new_pool").
 		WithArgs(sqlmock.AnyArg(), int64(100), "My Pool", "strip10", sqlmock.AnyArg(), 10, "standard").
 		WillReturnRows(sqlmock.NewRows(poolColumns()).
-			AddRow(1, stripToken, int64(100), "My Pool", "strip10", "standard", "hash", true, false, nil, now, now, 0, false))
+			AddRow(1, stripToken, int64(100), "My Pool", "strip10", "standard", "hash", true, false, nil, now, now, 0, false, nil, []byte("{}")))
 
 	req := httptest.NewRequest(http.MethodPost, "/pool", strings.NewReader(`{"name":"My Pool","gridType":"strip10","joinPassword":"a-password"}`))
 	req.Header.Set("Content-Type", "application/json")

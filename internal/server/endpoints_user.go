@@ -33,8 +33,9 @@ import (
 	"github.com/sqmgr/sqmgr-api/pkg/model"
 )
 
-// User has 7 days on this token
-const guestJWTExpiresDuration = time.Hour * 24 * 7
+// guestJWTExpiresDuration lasts a football season, so that guests who claimed
+// squares in September are still recognized at the Super Bowl
+const guestJWTExpiresDuration = time.Hour * 24 * 180
 
 // userHandler will ensure the authenticated user has the permission to access the user resource
 func (s *Server) userHandler(next http.Handler) http.Handler {
