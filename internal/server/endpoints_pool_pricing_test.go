@@ -39,19 +39,51 @@ func expectPricingPool(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 		WithArgs("test-token").
 		WillReturnRows(sqlmock.NewRows(testPoolColumns).
-			AddRow(1, "test-token", int64(100), "Office Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, int64(500), []byte(`{"q1": 2500}`)))
+			AddRow(1, "test-token", int64(100), "Office Pool", "std100", "standard", "hash", true, false, nil, now, now, 0, false, int64(500), []byte(`{"q1": 2500}`), []byte(`{"7": {"final": 900}}`)))
 }
 
 func TestPostPoolTokenEndpoint_Pricing(t *testing.T) {
+	const before = `{"7":{"final":900}}`
 	tests := map[string]struct {
 		body     string
-		wantArgs []interface{} // the saved price and payouts, or nil when nothing is saved
+		grids    []int64       // the pool's games, when they're needed
+		wantArgs []interface{} // the saved price, payouts and game payouts, or nil when nothing is saved
 		want     string
 	}{
-		"sets both":      {`{"action":"pricing","squarePrice":1000,"payouts":{"final":50000}}`, []interface{}{int64(1000), `{"final":50000}`}, `"squarePrice":1000,"payouts":{"final":50000}`},
-		"clears both":    {`{"action":"pricing","squarePrice":0,"payouts":{}}`, []interface{}{nil, `{}`}, `"squarePrice":0,"payouts":{}`},
-		"negative price": {`{"action":"pricing","squarePrice":-5}`, nil, model.ErrInvalidPoolAmount.Error()},
-		"unknown period": {`{"action":"pricing","payouts":{"q9":5}}`, nil, "invalid payout period"},
+		"sets both": {
+			body:     `{"action":"pricing","squarePrice":1000,"payouts":{"final":50000}}`,
+			wantArgs: []interface{}{int64(1000), `{"final":50000}`, before},
+			want:     `"squarePrice":1000,"payouts":{"final":50000},"gamePayouts":{"7":{"final":900}}`,
+		},
+		"clears both": {
+			body:     `{"action":"pricing","squarePrice":0,"payouts":{}}`,
+			wantArgs: []interface{}{nil, `{}`, before},
+			want:     `"squarePrice":0,"payouts":{}`,
+		},
+		"sets a game": {
+			body:     `{"action":"pricing","payouts":{"final":100},"gamePayouts":{"8":{"final":70000,"q1":0}}}`,
+			grids:    []int64{7, 8},
+			wantArgs: []interface{}{nil, `{"final":100}`, `{"8":{"final":70000}}`},
+			want:     `"gamePayouts":{"8":{"final":70000}}`,
+		},
+		"clears the games": {
+			body:     `{"action":"pricing","payouts":{},"gamePayouts":{}}`,
+			grids:    []int64{7, 8},
+			wantArgs: []interface{}{nil, `{}`, `{}`},
+			want:     `"gamePayouts":{}`,
+		},
+		"another pool's game": {
+			body:  `{"action":"pricing","gamePayouts":{"8":{},"9":{"final":5}}}`,
+			grids: []int64{7, 8},
+			want:  "isn't in the pool",
+		},
+		"invalid game payout": {
+			body:  `{"action":"pricing","gamePayouts":{"8":{"final":-5}}}`,
+			grids: []int64{7, 8},
+			want:  model.ErrInvalidPoolAmount.Error(),
+		},
+		"negative price": {body: `{"action":"pricing","squarePrice":-5}`, want: model.ErrInvalidPoolAmount.Error()},
+		"unknown period": {body: `{"action":"pricing","payouts":{"q9":5}}`, want: "invalid payout period"},
 	}
 
 	for name, tt := range tests {
@@ -66,12 +98,20 @@ func TestPostPoolTokenEndpoint_Pricing(t *testing.T) {
 			g.Expect(pool.SquarePrice()).Should(gomega.Equal(int64(500)))
 			g.Expect(pool.Payouts()).Should(gomega.Equal(model.Payouts{model.NumberSetTypeQ1: 2500}))
 
+			if tt.grids != nil {
+				rows := sqlmock.NewRows(gridColumns())
+				for i, id := range tt.grids {
+					rows.AddRow(id, int64(1), i, nil, nil, nil, nil, nil, nil, false, "active", time.Now(), time.Now(), false, nil, nil)
+				}
+				mock.ExpectQuery("SELECT .+ FROM grids").WillReturnRows(rows)
+			}
+
 			wantCode := http.StatusBadRequest
 			if tt.wantArgs != nil {
 				wantCode = http.StatusOK
 				anything := sqlmock.AnyArg()
 				mock.ExpectExec("UPDATE pools").
-					WithArgs("Office Pool", anything, anything, anything, anything, anything, anything, anything, anything, tt.wantArgs[0], tt.wantArgs[1], int64(1)).
+					WithArgs("Office Pool", anything, anything, anything, anything, anything, anything, anything, anything, tt.wantArgs[0], tt.wantArgs[1], tt.wantArgs[2], int64(1)).
 					WillReturnResult(sqlmock.NewResult(0, 1))
 				mock.ExpectQuery("SELECT .+ FROM grids").WillReturnRows(sqlmock.NewRows(gridColumns()))
 			}
@@ -82,7 +122,7 @@ func TestPostPoolTokenEndpoint_Pricing(t *testing.T) {
 			s.Router.ServeHTTP(rec, req.WithContext(context.WithValue(req.Context(), ctxPoolKey, pool)))
 
 			g.Expect(rec.Code).Should(gomega.Equal(wantCode))
-			g.Expect(rec.Body.String()).Should(gomega.ContainSubstring(tt.want))
+			g.Expect(rec.Body.String()).Should(gomega.ContainSubstring(tt.want), name)
 			g.Expect(mock.ExpectationsWereMet()).Should(gomega.Succeed())
 		})
 	}

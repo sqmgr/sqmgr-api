@@ -57,6 +57,7 @@ type Pool struct {
 	modified         time.Time
 	squarePrice      int64
 	payouts          Payouts
+	gamePayouts      GamePayouts
 
 	squares map[int]*PoolSquare
 }
@@ -148,6 +149,7 @@ type PoolJSON struct {
 	Modified         time.Time       `json:"modified"`
 	SquarePrice      int64           `json:"squarePrice"`
 	Payouts          Payouts         `json:"payouts"`
+	GamePayouts      GamePayouts     `json:"gamePayouts"`
 }
 
 // ID returns the id
@@ -219,6 +221,7 @@ func (p *Pool) JSON() *PoolJSON {
 		Modified:         p.modified,
 		SquarePrice:      p.squarePrice,
 		Payouts:          p.Payouts(),
+		GamePayouts:      p.GamePayouts(),
 	}
 }
 
@@ -257,8 +260,8 @@ func (m *Model) poolByRow(scan scanFunc) (*Pool, error) {
 	pool := Pool{model: m}
 	var locks *time.Time
 	var squarePrice *int64
-	var payouts []byte
-	if err := scan(&pool.id, &pool.token, &pool.userID, &pool.name, &pool.gridType, &pool.numberSetConfig, &pool.passwordHash, &pool.passwordRequired, &pool.openAccessOnLock, &locks, &pool.created, &pool.modified, &pool.checkID, &pool.archived, &squarePrice, &payouts); err != nil {
+	var payouts, gamePayouts []byte
+	if err := scan(&pool.id, &pool.token, &pool.userID, &pool.name, &pool.gridType, &pool.numberSetConfig, &pool.passwordHash, &pool.passwordRequired, &pool.openAccessOnLock, &locks, &pool.created, &pool.modified, &pool.checkID, &pool.archived, &squarePrice, &payouts, &gamePayouts); err != nil {
 		return nil, fmt.Errorf("scanning pool row: %w", err)
 	}
 
@@ -273,6 +276,12 @@ func (m *Model) poolByRow(scan scanFunc) (*Pool, error) {
 	if len(payouts) > 0 {
 		if err := json.Unmarshal(payouts, &pool.payouts); err != nil {
 			return nil, fmt.Errorf("decoding payouts: %w", err)
+		}
+	}
+
+	if len(gamePayouts) > 0 {
+		if err := json.Unmarshal(gamePayouts, &pool.gamePayouts); err != nil {
+			return nil, fmt.Errorf("decoding game payouts: %w", err)
 		}
 	}
 
@@ -485,8 +494,9 @@ SET name = $1,
     number_set_config = $9,
     square_price = $10,
     payouts = $11,
+    game_payouts = $12,
     modified = (NOW() AT TIME ZONE 'utc')
-WHERE id = $12`
+WHERE id = $13`
 
 	var locks *time.Time
 	if !p.locks.IsZero() {
@@ -499,12 +509,17 @@ WHERE id = $12`
 		squarePrice = &p.squarePrice
 	}
 
-	payouts, err := p.payoutsJSON()
+	payouts, err := json.Marshal(p.Payouts())
 	if err != nil {
-		return err
+		return fmt.Errorf("encoding payouts: %w", err)
 	}
 
-	_, err = p.model.DB.ExecContext(ctx, query, p.name, p.gridType, p.passwordHash, locks, p.checkID, p.archived, p.passwordRequired, p.openAccessOnLock, p.numberSetConfig, squarePrice, payouts, p.id)
+	gamePayouts, err := json.Marshal(p.GamePayouts())
+	if err != nil {
+		return fmt.Errorf("encoding game payouts: %w", err)
+	}
+
+	_, err = p.model.DB.ExecContext(ctx, query, p.name, p.gridType, p.passwordHash, locks, p.checkID, p.archived, p.passwordRequired, p.openAccessOnLock, p.numberSetConfig, squarePrice, string(payouts), string(gamePayouts), p.id)
 	if err != nil {
 		return fmt.Errorf("saving pool: %w", err)
 	}
@@ -955,7 +970,8 @@ pools.modified,
 pools.check_id,
 pools.archived,
 pools.square_price,
-pools.payouts
+pools.payouts,
+pools.game_payouts
 `
 
 // TransferOwnership makes newOwnerID the pool's owner. The previous owner is

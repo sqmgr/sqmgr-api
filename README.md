@@ -163,7 +163,7 @@ Method | Path | Description
 `GET` | `/user/self/stats` | Get current user stats
 `POST` | `/pool` | Create a new pool
 `GET` | `/pool/{token}` | Get pool details
-`POST` | `/pool/{token}` | Update pool settings _(manager)_. The `pricing` action sets `squarePrice` and `payouts`, in cents
+`POST` | `/pool/{token}` | Update pool settings _(manager)_. The `pricing` action sets `squarePrice` and `payouts`, in cents, and `gamePayouts` for games that pay something else, by grid ID
 `POST` | `/pool/{token}/member` | Add member to pool
 `POST` | `/pool/{token}/event` | Record how the pool was set up or found, such as `{"event": "arrived", "detail": "qr"}`. Doesn't save who did it
 `GET` | `/pool/{token}/grid` | List grids in pool

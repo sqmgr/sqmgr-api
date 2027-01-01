@@ -58,13 +58,38 @@ func TestSetPricing(t *testing.T) {
 	g.Expect(pool.Payouts()).Should(gomega.BeEmpty())
 }
 
+func TestSetGamePayouts(t *testing.T) {
+	g := gomega.NewWithT(t)
+
+	pool := &Pool{}
+	g.Expect(pool.GamePayouts()).Should(gomega.BeEmpty())
+
+	g.Expect(pool.SetGamePayouts(GamePayouts{
+		7: {NumberSetTypeQ1: 0, NumberSetTypeFinal: 50000},
+		8: {NumberSetTypeFinal: 0},
+	})).Should(gomega.Succeed())
+	want := GamePayouts{7: {NumberSetTypeFinal: 50000}, 8: {}}
+	g.Expect(pool.GamePayouts()).Should(gomega.Equal(want), "a game that pays nothing is kept")
+
+	// A caller can't change the pool through what it got
+	pool.GamePayouts()[7][NumberSetTypeFinal] = 1
+	g.Expect(pool.GamePayouts()).Should(gomega.Equal(want))
+
+	g.Expect(pool.SetGamePayouts(GamePayouts{7: {NumberSetTypeFinal: -1}})).Should(gomega.MatchError(ErrInvalidPoolAmount))
+	g.Expect(pool.SetGamePayouts(GamePayouts{7: {"overtime": 1}})).ShouldNot(gomega.Succeed())
+	g.Expect(pool.GamePayouts()).Should(gomega.Equal(want), "an error changes nothing")
+
+	g.Expect(pool.SetGamePayouts(nil)).Should(gomega.Succeed())
+	g.Expect(pool.GamePayouts()).Should(gomega.BeEmpty())
+}
+
 func TestPoolJSON_Pricing(t *testing.T) {
 	g := gomega.NewWithT(t)
 
 	// The front-end offers pricing when it sees payouts, so it's always there
 	data, err := json.Marshal((&Pool{}).JSON())
 	g.Expect(err).Should(gomega.Succeed())
-	g.Expect(string(data)).Should(gomega.ContainSubstring(`"squarePrice":0,"payouts":{}`))
+	g.Expect(string(data)).Should(gomega.ContainSubstring(`"squarePrice":0,"payouts":{},"gamePayouts":{}`))
 }
 
 func TestPoolPricing_Saved(t *testing.T) {
@@ -84,13 +109,16 @@ func TestPoolPricing_Saved(t *testing.T) {
 	g.Expect(pool.Payouts()).Should(gomega.BeEmpty())
 
 	payouts := Payouts{NumberSetTypeHalf: 25000, NumberSetTypeFinal: 75000}
+	gamePayouts := GamePayouts{7: {NumberSetTypeFinal: 90000}, 8: {}}
 	g.Expect(pool.SetPricing(1050, payouts)).Should(gomega.Succeed())
+	g.Expect(pool.SetGamePayouts(gamePayouts)).Should(gomega.Succeed())
 	g.Expect(pool.Save(ctx)).Should(gomega.Succeed())
 
 	pool, err = m.PoolByToken(ctx, pool.Token())
 	g.Expect(err).Should(gomega.Succeed())
 	g.Expect(pool.SquarePrice()).Should(gomega.Equal(int64(1050)))
 	g.Expect(pool.Payouts()).Should(gomega.Equal(payouts))
+	g.Expect(pool.GamePayouts()).Should(gomega.Equal(gamePayouts))
 
 	g.Expect(pool.SetPricing(0, nil)).Should(gomega.Succeed())
 	g.Expect(pool.Save(ctx)).Should(gomega.Succeed())

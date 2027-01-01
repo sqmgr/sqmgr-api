@@ -369,7 +369,7 @@ func TestPoolPasswordsAreLimited(t *testing.T) {
 		now := time.Now()
 		mock.ExpectQuery("SELECT .+ FROM pools WHERE token = \\$1").
 			WillReturnRows(sqlmock.NewRows(testPoolColumns).
-				AddRow(1, "abc", 100, "Test Pool", "std100", "standard", hash, true, false, nil, now, now, 3, false, nil, []byte("{}")))
+				AddRow(1, "abc", 100, "Test Pool", "std100", "standard", hash, true, false, nil, now, now, 3, false, nil, []byte("{}"), []byte("{}")))
 	}
 
 	for name, test := range map[string]struct {

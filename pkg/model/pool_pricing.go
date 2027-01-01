@@ -17,7 +17,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 package model
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -30,6 +29,10 @@ var ErrInvalidPoolAmount = errors.New("amounts must be between $0 and $1,000,000
 
 // Payouts is what each period pays, in cents
 type Payouts map[NumberSetType]int64
+
+// GamePayouts has the payouts of each game that doesn't pay what the rest of the
+// pool does, by grid ID
+type GamePayouts map[int64]Payouts
 
 // payoutPeriods are the periods that a payout can be set for
 var payoutPeriods = map[NumberSetType]bool{
@@ -46,14 +49,49 @@ func (p *Pool) SquarePrice() int64 {
 	return p.squarePrice
 }
 
-// Payouts returns what each period pays. Periods without a payout are left out.
+// Payouts returns what each period pays in the games without payouts of their own.
+// Periods without a payout are left out.
 func (p *Pool) Payouts() Payouts {
-	payouts := make(Payouts, len(p.payouts))
-	for period, amount := range p.payouts {
+	return p.payouts.clone()
+}
+
+// GamePayouts returns the payouts of the games that have their own
+func (p *Pool) GamePayouts() GamePayouts {
+	gamePayouts := make(GamePayouts, len(p.gamePayouts))
+	for gridID, payouts := range p.gamePayouts {
+		gamePayouts[gridID] = payouts.clone()
+	}
+
+	return gamePayouts
+}
+
+// clone returns a copy, which is never nil
+func (p Payouts) clone() Payouts {
+	payouts := make(Payouts, len(p))
+	for period, amount := range p {
 		payouts[period] = amount
 	}
 
 	return payouts
+}
+
+// cleaned returns a copy without the periods that pay nothing, or an error when
+// something in it can't be saved
+func (p Payouts) cleaned() (Payouts, error) {
+	payouts := make(Payouts, len(p))
+	for period, amount := range p {
+		if !payoutPeriods[period] {
+			return nil, fmt.Errorf("invalid payout period: %q", period)
+		}
+		if amount < 0 || amount > MaxPoolAmount {
+			return nil, ErrInvalidPoolAmount
+		}
+		if amount > 0 {
+			payouts[period] = amount
+		}
+	}
+
+	return payouts, nil
 }
 
 // SetPricing sets what a square costs and what each period pays, in cents. An
@@ -63,17 +101,9 @@ func (p *Pool) SetPricing(squarePrice int64, payouts Payouts) error {
 		return ErrInvalidPoolAmount
 	}
 
-	cleaned := make(Payouts, len(payouts))
-	for period, amount := range payouts {
-		if !payoutPeriods[period] {
-			return fmt.Errorf("invalid payout period: %q", period)
-		}
-		if amount < 0 || amount > MaxPoolAmount {
-			return ErrInvalidPoolAmount
-		}
-		if amount > 0 {
-			cleaned[period] = amount
-		}
+	cleaned, err := payouts.cleaned()
+	if err != nil {
+		return err
 	}
 
 	p.squarePrice = squarePrice
@@ -81,12 +111,18 @@ func (p *Pool) SetPricing(squarePrice int64, payouts Payouts) error {
 	return nil
 }
 
-// payoutsJSON returns the payouts the way they are stored
-func (p *Pool) payoutsJSON() (string, error) {
-	data, err := json.Marshal(p.Payouts())
-	if err != nil {
-		return "", fmt.Errorf("encoding payouts: %w", err)
+// SetGamePayouts replaces the payouts of the games that have their own. A game
+// without an entry pays what the pool does, and one with an empty entry pays
+// nothing. Nothing is changed when an error is returned.
+func (p *Pool) SetGamePayouts(gamePayouts GamePayouts) error {
+	cleaned := make(GamePayouts, len(gamePayouts))
+	for gridID, payouts := range gamePayouts {
+		var err error
+		if cleaned[gridID], err = payouts.cleaned(); err != nil {
+			return err
+		}
 	}
 
-	return string(data), nil
+	p.gamePayouts = cleaned
+	return nil
 }

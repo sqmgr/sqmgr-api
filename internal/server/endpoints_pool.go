@@ -241,6 +241,20 @@ func (s *Server) poolGridSquareManagerHandler(next http.Handler) http.Handler {
 	})
 }
 
+var errGameNotInPool = errors.New("one of these games isn't in the pool anymore")
+
+// hasEveryGame returns whether each of the games with payouts is one of the grids
+func hasEveryGame(grids []*model.Grid, gamePayouts model.GamePayouts) bool {
+	found := 0
+	for _, grid := range grids {
+		if _, ok := gamePayouts[grid.ID()]; ok {
+			found++
+		}
+	}
+
+	return found == len(gamePayouts)
+}
+
 func (s *Server) postPoolTokenEndpoint() http.HandlerFunc {
 	type payload struct {
 		Action           string  `json:"action"`
@@ -255,6 +269,8 @@ func (s *Server) postPoolTokenEndpoint() http.HandlerFunc {
 		// What a square costs and what each period pays, in cents
 		SquarePrice int64         `json:"squarePrice"`
 		Payouts     model.Payouts `json:"payouts"`
+		// Left alone when it isn't sent
+		GamePayouts model.GamePayouts `json:"gamePayouts"`
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -339,6 +355,25 @@ func (s *Server) postPoolTokenEndpoint() http.HandlerFunc {
 			if err := pool.SetPricing(resp.SquarePrice, resp.Payouts); err != nil {
 				s.writeErrorResponse(w, http.StatusBadRequest, err)
 				return
+			}
+
+			if resp.GamePayouts != nil {
+				var grids []*model.Grid
+				grids, err = pool.Grids(r.Context(), 0, model.MaxGridsPerPool)
+				if err != nil {
+					s.writeErrorResponse(w, http.StatusInternalServerError, err)
+					return
+				}
+
+				if !hasEveryGame(grids, resp.GamePayouts) {
+					s.writeErrorResponse(w, http.StatusBadRequest, errGameNotInPool)
+					return
+				}
+
+				if err := pool.SetGamePayouts(resp.GamePayouts); err != nil {
+					s.writeErrorResponse(w, http.StatusBadRequest, err)
+					return
+				}
 			}
 
 			err = pool.Save(r.Context())
