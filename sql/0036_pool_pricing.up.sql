@@ -15,8 +15,6 @@
 
 BEGIN;
 
-BEGIN;
-
 -- What a square costs and what each period pays, in cents. They're only shown to
 -- players: SqMGR doesn't handle any money. Payouts are keyed by number set type,
 -- for example {"q1": 10000, "final": 25000}.

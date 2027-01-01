@@ -15,8 +15,6 @@
 
 BEGIN;
 
-BEGIN;
-
 ALTER TABLE pools DROP COLUMN square_price;
 ALTER TABLE pools DROP COLUMN payouts;
 
